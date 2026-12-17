@@ -4,7 +4,9 @@
   import { getAuthStatus } from "$lib/api/auth";
   import { getTheme } from "$lib/api/reader";
   import { isLoggedIn } from "$lib/stores/auth";
-  import { currentPage } from "$lib/stores/navigation";
+  import { get } from "svelte/store";
+  import { currentPage, navigateTo, navigateBack } from "$lib/stores/navigation";
+  import { localDetailGallery } from "$lib/stores/localLibrary";
   import { readerGallery } from "$lib/stores/reader";
   import { theme, detailExpanded, deviceClass } from "$lib/stores/ui";
   import type { Theme } from "$lib/stores/ui";
@@ -28,6 +30,46 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
 
   let ready = $state(false);
+
+  // ── Back: mouse back button, Alt+← (Cmd+[ on macOS) ──────────────────────
+  // Closes the top-most layer (dialog, reader, gallery page) the same way Esc
+  // does; with nothing open it returns to the previous page.
+  function goBack() {
+    const layerOpen =
+      get(readerGallery) !== null ||
+      get(detailGallery) !== null ||
+      get(localDetailGallery) !== null ||
+      document.querySelector('[aria-modal="true"]') !== null;
+    if (layerOpen) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    } else {
+      navigateBack();
+    }
+  }
+
+  function isTyping(e: Event): boolean {
+    const el = e.target as HTMLElement | null;
+    return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName ?? ""));
+  }
+
+  function onGlobalKeydown(e: KeyboardEvent) {
+    if (!e.isTrusted) return; // our own synthetic Escape
+    if ((e.altKey && e.key === "ArrowLeft") || (e.metaKey && e.key === "[")) {
+      if (isTyping(e)) return;
+      e.preventDefault();
+      goBack();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+      e.preventDefault();
+      if (get(readerGallery) === null) navigateTo("settings");
+    }
+  }
+
+  function onMouseUp(e: MouseEvent) {
+    if (e.button === 3) {
+      e.preventDefault();
+      goBack();
+    }
+  }
 
   onMount(async () => {
     try {
@@ -54,6 +96,8 @@
     try { localStorage.setItem("yx-theme", $theme); } catch {}
   });
 </script>
+
+<svelte:window onkeydown={onGlobalKeydown} onmouseup={onMouseUp} />
 
 <div class="app" class:phone={$deviceClass === "phone"} class:tablet={$deviceClass === "tablet"}>
   <!-- Desktop/Tablet: custom titlebar with window controls -->
