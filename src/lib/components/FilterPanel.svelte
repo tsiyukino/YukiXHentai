@@ -308,8 +308,6 @@
   .field > label {
     font-weight: 600;
     font-size: 0.68rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--text-muted);
   }
 
@@ -387,8 +385,6 @@
   .section-divider span {
     font-size: 0.68rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--text-muted);
     white-space: nowrap;
   }

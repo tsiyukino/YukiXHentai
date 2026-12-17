@@ -1293,8 +1293,6 @@
   .history-label {
     font-size: 0.68rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--text-muted);
   }
 
@@ -1986,8 +1984,6 @@
   .ios-panel-section-label {
     font-size: 0.68rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--text-muted);
   }
 
