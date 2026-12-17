@@ -24,7 +24,6 @@
   import SearchPage from "$lib/components/SearchPage.svelte";
   import LocalPage from "$lib/components/LocalPage.svelte";
   import LocalGalleryDetail from "$lib/components/LocalGalleryDetail.svelte";
-  import LocalGalleryReader from "$lib/components/LocalGalleryReader.svelte";
   import Toaster from "$lib/components/Toaster.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
 
@@ -119,7 +118,6 @@
 
 <!-- Local library detail and reader overlays (fully offline, independent of online flow) -->
 <LocalGalleryDetail />
-<LocalGalleryReader />
 
 <ConfirmDialog />
 <Toaster />

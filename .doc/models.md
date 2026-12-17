@@ -116,16 +116,6 @@
 - **Used by:** `get_local_gallery_pages`, `insert_local_pages`, `db::get_local_gallery_pages`
 - **⚠️ Fields are snake_case.** Rust serializes as-is. Use `page_index` / `file_path`, NOT `pageIndex` / `filePath`.
 
-## LocalReaderGallery (frontend-only, stores/localLibrary.ts)
-- **TypeScript:** `{ gid: number, title: string, pages: LocalReaderPage[], total_pages: number }`
-- **Used by:** `localReaderGallery` store, `LocalGalleryDetail.svelte`, `LocalGalleryReader.svelte`
-- **Notes:** Built from `LocalPage[]` on reader open. Not a Rust type — frontend construct only.
-
-## LocalReaderPage (frontend-only, stores/localLibrary.ts)
-- **TypeScript:** `{ page_index: number, file_path: string }`
-- **Used by:** `localReaderGallery` store
-- **Notes:** Snake_case to match `LocalPage` field names from the IPC layer.
-
 ## GalleryMetadataPatch
 - **Signature:** `{ title?, title_jpn?, category?, uploader?, description?: String, tags_add?: Vec<Tag>, tags_remove?: Vec<Tag> }`
 - **Used by:** `update_gallery_metadata` command
