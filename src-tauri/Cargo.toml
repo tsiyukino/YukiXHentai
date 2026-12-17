@@ -23,7 +23,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["cookies", "rustls-tls", "json"] }
+reqwest = { version = "0.12", features = ["cookies", "rustls-tls", "json", "gzip", "brotli"] }
 scraper = "0.26"
 image = "0.25"
 rusqlite = { version = "0.39", features = ["bundled"] }
@@ -38,3 +38,15 @@ urlencoding = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-edge-to-edge = "0.3"
 
+
+# Release builds: smaller, faster binary (whole-program optimisation).
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+# Dev builds: optimise dependencies (image decoding, HTML parsing, SQLite, TLS)
+# but not our own crate, so `tauri dev` stays fast to rebuild while thumbnails,
+# sprite sheets and pages decode at near-release speed.
+[profile.dev.package."*"]
+opt-level = 2

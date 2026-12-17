@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Semaphore};
 
 use crate::db::DbState;
-use crate::http::{self, RateLimiter};
+use crate::http::{self, RateLimiter, SharedClient};
 use crate::images::OriginalsCache;
 use crate::models::ImageDownloadProgressEvent;
 
@@ -57,7 +57,7 @@ impl ImageDownloadQueue {
     /// Create a new download queue and spawn the background worker.
     pub fn new(
         app: AppHandle,
-        client: Client,
+        client: Arc<SharedClient>,
         rate_limiter: Arc<RateLimiter>,
         db_state: Arc<DbState>,
         originals_cache: Arc<OriginalsCache>,
@@ -110,7 +110,7 @@ impl ImageDownloadQueue {
 async fn queue_worker(
     mut receiver: mpsc::UnboundedReceiver<DownloadRequest>,
     app: AppHandle,
-    client: Client,
+    shared_client: Arc<SharedClient>,
     rate_limiter: Arc<RateLimiter>,
     db_state: Arc<DbState>,
     originals_cache: Arc<OriginalsCache>,
@@ -196,7 +196,8 @@ async fn queue_worker(
         // Acquire semaphore permit.
         let permit = semaphore.clone().acquire_owned().await.unwrap();
 
-        let client = client.clone();
+        // Resolve the client per request so a login/logout after startup takes effect.
+        let client = shared_client.get_or_anonymous();
         let rate_limiter = rate_limiter.clone();
         let db_state = db_state.clone();
         let originals_cache = originals_cache.clone();
@@ -374,6 +375,25 @@ async fn download_single_image_inner(
 
     // Step 5: Update DB with cached path.
     let _ = db_state.set_page_image_path(gid, page_index, &path);
+
+    // Step 6: Track the file in the read-cache index and evict least-recently-used
+    // pages over the configured limit. (This was never wired up before, so the
+    // "read cache size" setting had no effect, the stats showed 0 MB and the
+    // clear button could not find any files.)
+    let max_bytes = {
+        use tauri::Manager;
+        let config_state = app.state::<crate::config::ConfigState>();
+        let mb = config_state
+            .config
+            .lock()
+            .map(|c| c.storage.read_cache_max_mb)
+            .unwrap_or(1024);
+        (mb.clamp(128, 4096) * 1024 * 1024) as i64
+    };
+    let key = crate::images::read_cache::cache_key_for(gid, page_index);
+    if let Err(e) = crate::images::read_cache::track_save(db_state, &key, &path, max_bytes) {
+        tracing::warn!(gid, page_index, error = %e, "read cache tracking failed");
+    }
 
     Ok(path)
 }

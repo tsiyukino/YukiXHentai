@@ -49,7 +49,7 @@
 ### Sprite thumbnail handling
 - `gdtm` thumbnails are CSS sprite sheets (~20 thumbs per image, differentiated by `background-position`).
 - `thumb_url` stored as `sprite:{url}:{offsetX}:{offsetY}:{width}:{height}` for sprites.
-- `get_page_thumbnail` command detects `sprite:` prefix, downloads the sprite, crops individual thumbnail via `image` crate, saves the crop.
+- `get_page_thumbnail` command detects `sprite:` prefix, gets the decoded sheet from `SpriteCache` (in-memory LRU of 8 decoded sheets keyed by URL; concurrent requests for the same sheet share one download+decode via `tokio::sync::OnceCell`), crops + JPEG-encodes in `spawn_blocking`, saves the crop. Previously every page re-downloaded and re-decoded its whole sheet (~20× per sheet) on the async runtime threads.
 - `gdtl` thumbnails are individual URLs — downloaded directly without cropping.
 
 ## ThumbCache
@@ -91,9 +91,9 @@
 - Function signature takes `Arc<DbState>` (not `&DbState`) so tasks can clone the Arc without unsafe code.
 - **Diagnostic logging**: `THUMB_DOWNLOAD`, `THUMB_SUCCESS`, `THUMB_FAIL`, `THUMB_TIMEOUT`, `THUMB_RATE_LIMITED`, `THUMB_WRONG_TYPE`, `THUMB_SAVE_REJECTED`, `THUMB_BACKOFF`, `THUMB_BATCH`, `THUMB_BATCH_DONE`.
 
-## ThumbClient (shared HTTP client)
-- **Signature:** `struct ThumbClient { client: RwLock<Option<reqwest::Client>> }`
-- **Used by:** `download_thumbnails_for_gids`, `get_page_thumbnail`, Tauri managed state
+## Shared HTTP client (was ThumbClient)
+- **Signature:** `http::SharedClient` (see `.doc/http-client.md`); thumbnail paths use `get_or_anonymous()`.
+- **Used by:** `download_thumbnails_for_gids`, `get_page_thumbnail`, all ExHentai commands, both download queues
 - **Purpose:** Single `reqwest::Client` instance reused across all thumbnail batches. The reqwest client maintains a persistent connection pool, so TCP/TLS connections to `s.exhentai.org` and `ehgt.org` are reused between scroll batches instead of being torn down and re-established.
 - **Lifecycle:** Built at startup if credentials exist; rebuilt on `login`; cleared on `logout`.
 - **Why it matters:** Rebuilding the client per-call meant every batch started 6 cold TLS connections simultaneously, causing timeouts even though the URLs are publicly accessible.

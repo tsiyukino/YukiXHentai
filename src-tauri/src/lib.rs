@@ -9,13 +9,13 @@ mod models;
 
 use std::sync::Arc;
 
-use commands::{DataLocalDir, DefaultCacheDir, DownloadCancellation, PageThumbCancellation, SyncCursor, ThumbClient};
+use commands::{DataLocalDir, DefaultCacheDir, DownloadCancellation, PageThumbCancellation, SpriteCache, SyncCursor};
 use config::ConfigState;
 use db::DbState;
 use db::library::LibraryDbState;
 use download::ImageDownloadQueue;
 use download::local_queue::LocalDownloadQueue;
-use http::{GdataRateLimiter, RateLimiter};
+use http::{GdataRateLimiter, RateLimiter, SharedClient};
 use images::{OriginalsCache, PageThumbCache, ThumbCache};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -52,28 +52,14 @@ pub fn run() {
 
     let config_state = ConfigState::load(config_dir.clone());
 
-    // Build HTTP clients using stored cookies (if already logged in from a previous session).
-    let (queue_client, local_queue_client, thumb_client_init) = {
+    // One shared HTTP client (one connection pool) for the whole app, built from
+    // the stored cookies if already logged in. login/logout replace it, and the
+    // download queues read it per request.
+    let shared_client = {
         let config = config_state.config.lock().unwrap();
-        if let Some(cookies) = config.auth.to_cookies() {
-            let c1 = http::build_client(&cookies).ok();
-            let c2 = http::build_client(&cookies).ok();
-            let c3 = http::build_client(&cookies).ok();
-            (c1, c2, c3)
-        } else {
-            (None, None, None)
-        }
+        let initial = config.auth.to_cookies().and_then(|c| http::build_client(&c).ok());
+        Arc::new(SharedClient::new(initial))
     };
-
-    // Shared thumbnail client — persists across scroll batches so the connection
-    // pool to s.exhentai.org / ehgt.org stays alive between requests.
-    let thumb_client = ThumbClient::new();
-    if let Some(c) = thumb_client_init {
-        // Synchronously pre-populate using block_in_place since we're not in async yet.
-        // Use a one-shot runtime just to drive the async set().
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        rt.block_on(thumb_client.set(c));
-    }
 
     let db_state = DbState::open(data_dir.clone()).expect("Failed to open database");
     // library.db lives inside the library folder, not alongside yukixhentai.db.
@@ -130,32 +116,27 @@ pub fn run() {
         .manage(download_cancellation)
         .manage(default_cache_dir_state)
         .manage(data_local_dir_state)
-        .manage(thumb_client)
+        .manage(shared_client.clone())
+        .manage(SpriteCache::new())
         .setup(move |app| {
             use tauri::Manager;
             // Create the download queue now that we have an AppHandle.
-            let client = queue_client.unwrap_or_else(|| {
-                // Fallback: build a client without cookies (will fail on download, but
-                // won't crash). User must login first.
-                reqwest::Client::new()
-            });
             let queue = ImageDownloadQueue::new(
                 app.handle().clone(),
-                client,
+                shared_client.clone(),
                 rate_limiter_arc.clone(),
                 db_state_arc.clone(),
                 originals_cache_arc.clone(),
             );
             app.manage(queue);
-            // Create the local download queue with its own HTTP client.
-            let local_client = local_queue_client.unwrap_or_else(|| reqwest::Client::new());
+            // Create the local download queue (shares the same HTTP client).
             let config_snapshot = {
                 use tauri::Manager;
                 app.state::<ConfigState>().config.lock().unwrap().clone()
             };
             let local_queue = LocalDownloadQueue::new(
                 app.handle().clone(),
-                local_client,
+                shared_client.clone(),
                 rate_limiter_arc.clone(),
                 library_db_state_arc.clone(),
                 data_dir.clone(),

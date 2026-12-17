@@ -9,7 +9,7 @@ use crate::db::DbState;
 use crate::db::library::LibraryDbState;
 use crate::download::ImageDownloadQueue;
 use crate::http;
-use crate::http::{GdataRateLimiter, RateLimiter};
+use crate::http::{GdataRateLimiter, RateLimiter, SharedClient};
 use crate::images::{OriginalsCache, PageThumbCache, ThumbCache};
 use crate::models::{
     AdvancedSearchOptions, CloudFavorite, DownloadQueueStatus, ExhCookies, ExhSearchResult,
@@ -74,36 +74,6 @@ pub struct DefaultCacheDir {
     pub path: std::path::PathBuf,
 }
 
-/// Shared HTTP client for thumbnail downloads (gallery covers + page previews).
-/// Built once on login and reused across all calls so the connection pool
-/// (keepalive to s.exhentai.org / ehgt.org) is preserved between batches.
-/// Wrapped in RwLock so login can atomically replace it.
-pub struct ThumbClient {
-    pub client: tokio::sync::RwLock<Option<reqwest::Client>>,
-}
-
-impl ThumbClient {
-    pub fn new() -> Self {
-        Self { client: tokio::sync::RwLock::new(None) }
-    }
-
-    pub async fn set(&self, client: reqwest::Client) {
-        *self.client.write().await = Some(client);
-    }
-
-    pub async fn clear(&self) {
-        *self.client.write().await = None;
-    }
-
-    /// Return a clone of the client, or build a cookieless fallback.
-    pub async fn get_or_fallback(&self) -> reqwest::Client {
-        if let Some(c) = self.client.read().await.as_ref() {
-            return c.clone();
-        }
-        reqwest::Client::new()
-    }
-}
-
 /// Tracks the next-page cursor for incremental sync.
 /// Stores the full next-page URL from the #unext pagination link.
 pub struct SyncCursor {
@@ -118,7 +88,7 @@ pub async fn login(
     ipb_pass_hash: String,
     igneous: String,
     config_state: State<'_, ConfigState>,
-    thumb_client: State<'_, ThumbClient>,
+    shared_client: State<'_, Arc<SharedClient>>,
 ) -> Result<LoginResult, String> {
     let cookies = ExhCookies {
         ipb_member_id,
@@ -133,10 +103,9 @@ pub async fn login(
                 config.auth.set_cookies(&cookies);
             }
             config_state.save()?;
-            // Build and cache a shared thumbnail client for this session.
-            if let Ok(client) = http::build_client(&cookies) {
-                thumb_client.set(client).await;
-            }
+            // Build the session's shared client (used by every command and both
+            // download queues, so reading works right after a first login).
+            shared_client.set(http::build_client(&cookies).ok());
             Ok(LoginResult {
                 success: true,
                 message: "Logged in successfully.".into(),
@@ -300,14 +269,14 @@ pub fn cancel_mobile_login(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn logout(
     config_state: State<'_, ConfigState>,
-    thumb_client: State<'_, ThumbClient>,
+    shared_client: State<'_, Arc<SharedClient>>,
 ) -> Result<LoginResult, String> {
     {
         let mut config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.clear();
     }
     config_state.save()?;
-    thumb_client.clear().await;
+    shared_client.set(None);
     Ok(LoginResult {
         success: true,
         message: "Logged out.".into(),
@@ -326,6 +295,7 @@ pub async fn get_auth_status(config_state: State<'_, ConfigState>) -> Result<boo
 /// and download thumbnails. Returns how many galleries were synced.
 #[tauri::command]
 pub async fn sync_gallery_page(
+    shared_client: State<'_, Arc<SharedClient>>,
     _page: Option<u32>,
     config_state: State<'_, ConfigState>,
     db_state: State<'_, Arc<DbState>>,
@@ -341,7 +311,7 @@ pub async fn sync_gallery_page(
             .ok_or_else(|| "Not logged in.".to_string())?
     };
 
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     // Legacy: page parameter is ignored for main listing (cursor-based).
     // First page only.
@@ -354,10 +324,8 @@ pub async fn sync_gallery_page(
 
     let count = listing.galleries.len();
 
-    // Upsert each gallery into the database (browse source — won't overwrite API-enriched data).
-    for gallery in &listing.galleries {
-        db_state.upsert_gallery_browse(gallery)?;
-    }
+    // Upsert the page into the database in one transaction (browse source — won't overwrite API-enriched data).
+    db_state.upsert_galleries_browse(&listing.galleries)?;
 
     // Download thumbnails concurrently with adaptive throttling.
     download_thumbs_sequential(&client, &listing.galleries, Arc::clone(&db_state), &thumb_cache, None).await;
@@ -389,11 +357,26 @@ async fn download_thumbs_sequential(
 
     const THUMB_CONCURRENCY: usize = 6;
 
-    let to_download: Vec<(i64, String)> = galleries
-        .iter()
-        .filter(|g| !g.thumb_url.is_empty() && !thumb_cache.exists_valid(g.gid))
-        .map(|g| (g.gid, g.thumb_url.clone()))
-        .collect();
+    let mut to_download: Vec<(i64, String)> = Vec::new();
+    for g in galleries {
+        if g.thumb_url.is_empty() {
+            continue;
+        }
+        if thumb_cache.exists_valid(g.gid) {
+            // Already on disk. When the frontend asked for it (app is Some) it is
+            // still showing a skeleton, so tell it where the file is — otherwise
+            // the card waits for an event that never comes and retries forever.
+            if let Some(ref app) = app {
+                let path = thumb_cache.path_for_gid(g.gid).to_string_lossy().to_string();
+                if g.thumb_path.as_deref() != Some(path.as_str()) {
+                    let _ = db_state.set_thumb_path(g.gid, &path);
+                }
+                let _ = app.emit("thumbnail-ready", ThumbnailReadyEvent { gid: g.gid, path });
+            }
+            continue;
+        }
+        to_download.push((g.gid, g.thumb_url.clone()));
+    }
 
     tracing::info!(
         "THUMB_BATCH: total={}, already_cached={}, to_download={}",
@@ -581,6 +564,7 @@ async fn download_thumbs_sequential(
 /// Emits "sync-progress" events to the frontend.
 #[tauri::command]
 pub async fn sync_galleries(
+    shared_client: State<'_, Arc<SharedClient>>,
     depth: Option<u32>,
     app: AppHandle,
     config_state: State<'_, ConfigState>,
@@ -597,7 +581,7 @@ pub async fn sync_galleries(
             .to_cookies()
             .ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     let mut all_galleries: Vec<Gallery> = Vec::new();
     let mut next_url: Option<String> = None;
@@ -622,10 +606,8 @@ pub async fn sync_galleries(
         )
         .await?;
 
-        // Upsert each gallery into the database (browse source — won't overwrite API-enriched data).
-        for gallery in &listing.galleries {
-            db_state.upsert_gallery_browse(gallery)?;
-        }
+        // Upsert the page into the database in one transaction (browse source — won't overwrite API-enriched data).
+        db_state.upsert_galleries_browse(&listing.galleries)?;
 
         let has_next = listing.next_url.is_some();
         next_url = listing.next_url;
@@ -694,6 +676,7 @@ pub async fn sync_galleries(
 /// Page cursor advances automatically.
 #[tauri::command]
 pub async fn sync_next_page(
+    shared_client: State<'_, Arc<SharedClient>>,
     config_state: State<'_, ConfigState>,
     db_state: State<'_, Arc<DbState>>,
     rate_limiter: State<'_, Arc<RateLimiter>>,
@@ -703,7 +686,7 @@ pub async fn sync_next_page(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     let cursor_url = {
         let cursor = sync_cursor.next_url.lock().map_err(|e| e.to_string())?;
@@ -728,14 +711,10 @@ pub async fn sync_next_page(
 
     // Upsert each gallery (browse source — won't overwrite API-enriched data),
     // then re-read from DB to get consistent state (thumb_path if already cached).
-    let mut result_galleries = Vec::with_capacity(galleries.len());
-    for gallery in &galleries {
-        db_state.upsert_gallery_browse(gallery)?;
-        let db_galleries = db_state.get_galleries_by_gids(&[gallery.gid])?;
-        if let Some(g) = db_galleries.into_iter().next() {
-            result_galleries.push(g);
-        }
-    }
+    // One transaction for the whole page and one read back (was 25 × (upsert + select)).
+    db_state.upsert_galleries_browse(&galleries)?;
+    let gids: Vec<i64> = galleries.iter().map(|g| g.gid).collect();
+    let result_galleries = db_state.get_galleries_by_gids(&gids)?;
     tracing::info!("[sync_next_page] returning {} galleries (thumbnails are demand-driven)", result_galleries.len());
 
     // Thumbnails are NOT downloaded automatically here.
@@ -754,13 +733,13 @@ pub async fn download_thumbnails_for_gids(
     app: AppHandle,
     db_state: State<'_, Arc<DbState>>,
     thumb_cache: State<'_, ThumbCache>,
-    thumb_client: State<'_, ThumbClient>,
+    shared_client: State<'_, Arc<SharedClient>>,
 ) -> Result<usize, String> {
     if gids.is_empty() {
         return Ok(0);
     }
 
-    let client = thumb_client.get_or_fallback().await;
+    let client = shared_client.get_or_anonymous();
 
     // Look up galleries from DB to get their thumb_urls.
     let galleries = db_state.get_galleries_by_gids(&gids)?;
@@ -856,6 +835,7 @@ pub async fn delete_preset(id: i64, db_state: State<'_, Arc<DbState>>) -> Result
 /// Updates the DB with the enriched data. Returns the updated Gallery.
 #[tauri::command]
 pub async fn fetch_gallery_metadata(
+    shared_client: State<'_, Arc<SharedClient>>,
     gid: i64,
     token: String,
     config_state: State<'_, ConfigState>,
@@ -865,7 +845,7 @@ pub async fn fetch_gallery_metadata(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     let galleries = http::api::api_gallery_metadata(&client, &[(gid, token)]).await?;
     let gallery = galleries.into_iter().next().ok_or_else(|| "Gallery not found or expunged".to_string())?;
@@ -892,14 +872,17 @@ pub async fn get_page_thumbnail(
     thumb_url: String,
     page_thumb_cache: State<'_, PageThumbCache>,
     cancellation: State<'_, PageThumbCancellation>,
-    thumb_client: State<'_, ThumbClient>,
+    shared_client: State<'_, Arc<SharedClient>>,
+    sprite_cache: State<'_, SpriteCache>,
 ) -> Result<String, String> {
-    // Check if this request has been cancelled.
-    {
+    let is_cancelled = || -> Result<bool, String> {
         let active = cancellation.active_gid.lock().map_err(|e| e.to_string())?;
-        if *active != Some(gid) {
-            return Err("Cancelled".into());
-        }
+        Ok(*active != Some(gid))
+    };
+
+    // Check if this request has been cancelled.
+    if is_cancelled()? {
+        return Err("Cancelled".into());
     }
 
     // Check cache first.
@@ -907,44 +890,98 @@ pub async fn get_page_thumbnail(
         return Ok(path);
     }
 
-    let client = thumb_client.get_or_fallback().await;
+    let client = shared_client.get_or_anonymous();
 
-    // Parse sprite info if present.
-    let sprite_info = parse_sprite_thumb_url(&thumb_url);
-    let download_url = sprite_info.as_ref().map_or(&thumb_url, |s| &s.url);
-
-    // Download with 10s timeout — page thumbnails are from CDN, should be fast.
-    let response = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        client.get(download_url).send(),
-    )
-    .await
-    .map_err(|_| "Page thumbnail download timed out".to_string())?
-    .map_err(|e| format!("Failed to download page thumbnail: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("Page thumbnail returned status {}", response.status()));
-    }
-
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read page thumbnail bytes: {}", e))?;
-
-    // Check cancellation again before saving.
-    {
-        let active = cancellation.active_gid.lock().map_err(|e| e.to_string())?;
-        if *active != Some(gid) {
+    // Sprite sheets (ExHentai's default "normal" thumbnail mode) pack ~20 pages
+    // into one image. Download + decode each sheet once and crop every page
+    // from the cached decode, instead of re-downloading and re-decoding the
+    // whole sheet for each of its pages.
+    if let Some(info) = parse_sprite_thumb_url(&thumb_url) {
+        let sheet = sprite_cache.get(&info.url, &client).await?;
+        if is_cancelled()? {
             return Err("Cancelled".into());
         }
+        // Crop + JPEG encode is CPU work: keep it off the async runtime threads.
+        let cropped = tokio::task::spawn_blocking(move || crop_sprite_thumbnail(&sheet, &info))
+            .await
+            .map_err(|e| format!("Sprite crop task failed: {}", e))??;
+        return page_thumb_cache.save(gid, page_index, &cropped);
     }
 
-    // If this is a sprite sheet, crop the individual thumbnail.
-    if let Some(info) = sprite_info {
-        let cropped = crop_sprite_thumbnail(&bytes, &info)?;
-        page_thumb_cache.save(gid, page_index, &cropped)
-    } else {
-        page_thumb_cache.save(gid, page_index, &bytes)
+    // Download with 10s timeout — page thumbnails are from CDN, should be fast.
+    let bytes = download_cdn_bytes(&client, &thumb_url, "page thumbnail").await?;
+
+    // Check cancellation again before saving.
+    if is_cancelled()? {
+        return Err("Cancelled".into());
+    }
+
+    page_thumb_cache.save(gid, page_index, &bytes)
+}
+
+/// GET a small CDN resource (thumbnail / sprite sheet) with a 10s timeout per phase.
+async fn download_cdn_bytes(client: &reqwest::Client, url: &str, what: &str) -> Result<Vec<u8>, String> {
+    let response = tokio::time::timeout(std::time::Duration::from_secs(10), client.get(url).send())
+        .await
+        .map_err(|_| format!("{} download timed out", what))?
+        .map_err(|e| format!("Failed to download {}: {}", what, e))?;
+    if !response.status().is_success() {
+        return Err(format!("{} returned status {}", what, response.status()));
+    }
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(10), response.bytes())
+        .await
+        .map_err(|_| format!("{} download timed out", what))?
+        .map_err(|e| format!("Failed to read {} bytes: {}", what, e))?;
+    Ok(bytes.to_vec())
+}
+
+/// Small LRU of decoded sprite sheets, keyed by sheet URL.
+/// Concurrent requests for pages of the same sheet share one download+decode
+/// (tokio `OnceCell` makes later callers wait for the first).
+pub struct SpriteCache {
+    entries: tokio::sync::Mutex<
+        std::collections::VecDeque<(String, Arc<tokio::sync::OnceCell<Arc<image::DynamicImage>>>)>,
+    >,
+}
+
+/// Decoded sheets kept in memory. A sheet is ~20 thumbnails (~1–2 MB decoded).
+const SPRITE_CACHE_CAPACITY: usize = 8;
+
+impl SpriteCache {
+    pub fn new() -> Self {
+        Self { entries: tokio::sync::Mutex::new(std::collections::VecDeque::new()) }
+    }
+
+    async fn get(&self, url: &str, client: &reqwest::Client) -> Result<Arc<image::DynamicImage>, String> {
+        let cell = {
+            let mut entries = self.entries.lock().await;
+            if let Some(pos) = entries.iter().position(|(u, _)| u == url) {
+                // Move to the back (most recently used).
+                let entry = entries.remove(pos).expect("position is in range");
+                let cell = entry.1.clone();
+                entries.push_back(entry);
+                cell
+            } else {
+                let cell = Arc::new(tokio::sync::OnceCell::new());
+                entries.push_back((url.to_string(), cell.clone()));
+                while entries.len() > SPRITE_CACHE_CAPACITY {
+                    entries.pop_front();
+                }
+                cell
+            }
+        };
+
+        // On failure the cell stays empty, so the next caller retries.
+        cell.get_or_try_init(|| async {
+            let bytes = download_cdn_bytes(client, url, "sprite sheet").await?;
+            let img = tokio::task::spawn_blocking(move || image::load_from_memory(&bytes))
+                .await
+                .map_err(|e| format!("Sprite decode task failed: {}", e))?
+                .map_err(|e| format!("Failed to decode sprite image: {}", e))?;
+            Ok::<_, String>(Arc::new(img))
+        })
+        .await
+        .cloned()
     }
 }
 
@@ -975,12 +1012,9 @@ fn parse_sprite_thumb_url(thumb_url: &str) -> Option<SpriteThumbInfo> {
     Some(SpriteThumbInfo { url, offset_x, offset_y, width, height })
 }
 
-/// Crop an individual thumbnail from a sprite sheet image.
-fn crop_sprite_thumbnail(sprite_bytes: &[u8], info: &SpriteThumbInfo) -> Result<Vec<u8>, String> {
+/// Crop an individual thumbnail from a decoded sprite sheet and encode it as JPEG.
+fn crop_sprite_thumbnail(img: &image::DynamicImage, info: &SpriteThumbInfo) -> Result<Vec<u8>, String> {
     use image::GenericImageView;
-
-    let img = image::load_from_memory(sprite_bytes)
-        .map_err(|e| format!("Failed to decode sprite image: {}", e))?;
 
     let (img_w, img_h) = img.dimensions();
 
@@ -1025,6 +1059,7 @@ pub async fn set_active_detail_gallery(
 /// frontend can start loading thumbnails before all pages are ready.
 #[tauri::command]
 pub async fn get_gallery_pages(
+    shared_client: State<'_, Arc<SharedClient>>,
     gid: i64,
     token: String,
     force_refresh: Option<bool>,
@@ -1078,7 +1113,7 @@ pub async fn get_gallery_pages(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     let mut all_page_urls: Vec<String> = Vec::new();
     let mut all_thumb_urls: Vec<String> = Vec::new();
@@ -1214,6 +1249,7 @@ pub async fn get_gallery_pages(
 /// the user's site settings). Frontend passes this after learning it from p=0. Defaults to 20.
 #[tauri::command]
 pub async fn get_gallery_pages_batch(
+    shared_client: State<'_, Arc<SharedClient>>,
     gid: i64,
     token: String,
     detail_page: u32,
@@ -1277,7 +1313,7 @@ pub async fn get_gallery_pages_batch(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     tracing::info!("[get_gallery_pages_batch] gid={} fetching detail_page=p{}", gid, detail_page);
 
@@ -1377,9 +1413,13 @@ pub async fn get_gallery_image(
     originals_cache: State<'_, Arc<OriginalsCache>>,
     download_queue: State<'_, ImageDownloadQueue>,
     download_cancellation: State<'_, DownloadCancellation>,
+    db_state: State<'_, Arc<DbState>>,
 ) -> Result<String, String> {
     // Check if already cached on disk.
     if let Some(path) = originals_cache.find_cached(gid, page_index) {
+        // Keep LRU order accurate so pages being re-read are evicted last.
+        let key = crate::images::read_cache::cache_key_for(gid, page_index);
+        let _ = crate::images::read_cache::track_access(&db_state, &key);
         return Ok(path);
     }
 
@@ -1717,6 +1757,7 @@ struct GalleryEnrichedEvent {
 /// Returns the number of galleries enriched.
 #[tauri::command]
 pub async fn start_enrichment(
+    shared_client: State<'_, Arc<SharedClient>>,
     app: AppHandle,
     config_state: State<'_, ConfigState>,
     db_state: State<'_, Arc<DbState>>,
@@ -1726,7 +1767,7 @@ pub async fn start_enrichment(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     // Get galleries needing enrichment (up to 250 at a time to keep it bounded).
     let to_enrich = db_state.get_galleries_needing_enrichment(250)?;
@@ -1781,6 +1822,7 @@ pub async fn start_enrichment(
 /// Also saves the query to search history.
 #[tauri::command]
 pub async fn search_exhentai(
+    shared_client: State<'_, Arc<SharedClient>>,
     query: String,
     next_url: Option<String>,
     category_mask: Option<u32>,
@@ -1793,7 +1835,7 @@ pub async fn search_exhentai(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     let is_first_page = next_url.is_none();
     let cat_mask = category_mask.unwrap_or(0);
@@ -1815,10 +1857,8 @@ pub async fn search_exhentai(
     let has_more = listing.next_url.is_some();
     let result_next_url = listing.next_url;
 
-    // Upsert galleries to DB (browse source) for caching.
-    for gallery in &listing.galleries {
-        db_state.upsert_gallery_browse(gallery)?;
-    }
+    // Upsert galleries to DB (browse source) for caching, in one transaction.
+    db_state.upsert_galleries_browse(&listing.galleries)?;
 
     // Re-read from DB to get consistent state (thumb_path if cached).
     let gids: Vec<i64> = listing.galleries.iter().map(|g| g.gid).collect();
@@ -1894,6 +1934,7 @@ pub async fn get_favorite_status(
 /// `favnote`: personal note (may be empty).
 #[tauri::command]
 pub async fn add_favorite(
+    shared_client: State<'_, Arc<SharedClient>>,
     gid: i64,
     token: String,
     favcat: u8,
@@ -1906,7 +1947,7 @@ pub async fn add_favorite(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     http::submit_favorite(&client, &rate_limiter, gid, &token, Some(favcat), &favnote).await?;
 
@@ -1929,6 +1970,7 @@ pub async fn add_favorite(
 /// Remove a gallery from favorites (cloud + local DB).
 #[tauri::command]
 pub async fn remove_favorite(
+    shared_client: State<'_, Arc<SharedClient>>,
     gid: i64,
     token: String,
     config_state: State<'_, ConfigState>,
@@ -1939,7 +1981,7 @@ pub async fn remove_favorite(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     http::submit_favorite(&client, &rate_limiter, gid, &token, None, "").await?;
 
@@ -1954,6 +1996,7 @@ pub async fn remove_favorite(
 /// Returns galleries + folder metadata + pagination cursor.
 #[tauri::command]
 pub async fn fetch_favorites(
+    shared_client: State<'_, Arc<SharedClient>>,
     favcat: Option<u8>,
     next_url: Option<String>,
     config_state: State<'_, ConfigState>,
@@ -1964,7 +2007,7 @@ pub async fn fetch_favorites(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     let url = match next_url {
         Some(ref u) => u.clone(),
@@ -1982,8 +2025,8 @@ pub async fn fetch_favorites(
         .unwrap_or_default()
         .as_secs() as i64;
 
+    db_state.upsert_galleries_browse(&listing.galleries)?;
     for gallery in &listing.galleries {
-        db_state.upsert_gallery_browse(gallery)?;
         // Store as favorites with folder 0 if not already known (folder index
         // not determinable from listing HTML alone without sprite parsing).
         // Only insert if not already tracked to avoid overwriting known folder index.
@@ -2484,6 +2527,7 @@ pub async fn parse_download_queue_json(
 /// Resolve the token for a gallery gid by fetching the canonical URL from ExHentai.
 #[tauri::command]
 pub async fn resolve_gallery_token(
+    shared_client: State<'_, Arc<SharedClient>>,
     gid: i64,
     config_state: State<'_, ConfigState>,
     rate_limiter: State<'_, Arc<RateLimiter>>,
@@ -2492,7 +2536,7 @@ pub async fn resolve_gallery_token(
         let config = config_state.config.lock().map_err(|e| e.to_string())?;
         config.auth.to_cookies().ok_or_else(|| "Not logged in.".to_string())?
     };
-    let client = http::build_client(&cookies)?;
+    let client = shared_client.get_or_build(&cookies)?;
 
     // Use rate limiter before fetching.
     rate_limiter.wait().await;

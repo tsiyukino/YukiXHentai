@@ -1,5 +1,5 @@
 # HTTP Client
-> Last updated: 2026-03-24 (circuit breaker added to RateLimiter) | Affects: src-tauri/src/http/
+> Last updated: 2026-12-17 (SharedClient, timeouts, slot-reserving RateLimiter) | Affects: src-tauri/src/http/
 
 Third-party API facts (URLs, endpoints, HTML structure, auth) are in `.doc/facts/`. This file documents our implementation only.
 
@@ -8,6 +8,7 @@ Third-party API facts (URLs, endpoints, HTML structure, auth) are in `.doc/facts
 - **Default delay:** 1000ms between requests.
 - **Used by:** all ExHentai HTML page fetches (listing, detail, image viewer, search).
 - **Not used by:** thumbnail downloads (from CDN, parallel OK), gdata/showpage JSON API.
+- **Concurrency:** `wait()` reserves the next free slot under the lock (writes it to `last_request` before sleeping), so N concurrent callers are released `min_delay` apart. The old version let all concurrent waiters fire together. Covered by `http::tests`.
 
 ## Circuit Breaker (inside RateLimiter)
 - **Trigger:** 3 consecutive failures reported via `report_failure()` on any rate-limited fetch.
@@ -23,9 +24,16 @@ Third-party API facts (URLs, endpoints, HTML structure, auth) are in `.doc/facts
 - **Used by:** `commands::start_enrichment` (background metadata enrichment).
 - **Notes:** Separate from the main `RateLimiter`. The gdata API allows ~4-5 requests before rate limiting; we use 4 to be safe. After 4 requests, waits 5 seconds before the next burst.
 
+## SharedClient
+- **Signature:** `struct SharedClient` — `new(Option<Client>)`, `set(Option<Client>)`, `get() -> Option<Client>`, `get_or_build(&ExhCookies) -> Result<Client>`, `get_or_anonymous() -> Client`
+- **State:** `Arc<SharedClient>` (Tauri managed). Also passed to `ImageDownloadQueue` and `LocalDownloadQueue`, which resolve the client per request.
+- **Used by:** every command that talks to ExHentai (via `get_or_build`), thumbnail/page-thumbnail downloads (`get_or_anonymous`).
+- **Lifecycle:** built at startup from stored cookies; replaced on `login`; cleared on `logout`.
+- **Why:** one connection pool for the whole app (no TLS handshake per command), and the download queues see a login made after startup (previously reading failed until restart).
+
 ## build_client
 - **Signature:** `fn build_client(cookies: &ExhCookies) -> Result<Client, String>`
-- **Notes:** reqwest::Client with cookie jar, rustls-tls, Chrome User-Agent.
+- **Notes:** reqwest::Client with cookie jar, Chrome User-Agent, gzip/brotli, `connect_timeout` 10s, `read_timeout` 30s (between body reads, so large images still finish), pool idle 90s. Prefer `SharedClient` over calling this per request.
 
 ## validate_cookies
 - **Signature:** `async fn validate_cookies(cookies: &ExhCookies) -> Result<(), String>`
