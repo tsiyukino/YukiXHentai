@@ -122,6 +122,22 @@ impl RateLimiter {
     }
 }
 
+/// Limiter for full-size image bytes fetched from image hosts (H@H nodes and
+/// the image CDN), used by the reader queue. These are different servers from
+/// exhentai.org, whose page fetches stay on the main 1 s `RateLimiter`; sharing
+/// that limiter capped reading at about one page per second. Requests are still
+/// spaced and the circuit breaker still trips on repeated failures or 509s.
+pub struct ImageHostLimiter(pub RateLimiter);
+
+/// Minimum spacing between image-host downloads started by the reader.
+pub const IMAGE_HOST_MIN_DELAY_MS: u64 = 350;
+
+impl ImageHostLimiter {
+    pub fn new() -> Self {
+        Self(RateLimiter::new(IMAGE_HOST_MIN_DELAY_MS))
+    }
+}
+
 /// Burst-style rate limiter for the gdata API.
 /// Allows `burst_size` requests, then enforces a cooldown before the next burst.
 pub struct GdataRateLimiter {
@@ -302,7 +318,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         ("PassWord", password),
     ];
 
-    tracing::info!("[login_with_credentials] POSTing to {}", login_url);
+    tracing::debug!("[login_with_credentials] POSTing to {}", login_url);
 
     let resp = client
         .post(login_url)
@@ -315,7 +331,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .map_err(|e| format!("Network error during login: {}", e))?;
 
     let status = resp.status();
-    tracing::info!("[login_with_credentials] login response status: {}", status);
+    tracing::debug!("[login_with_credentials] login response status: {}", status);
 
     // Log all Set-Cookie headers from the response.
     let set_cookie_values: Vec<String> = resp
@@ -324,9 +340,9 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .iter()
         .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
         .collect();
-    tracing::info!("[login_with_credentials] Set-Cookie headers ({} total):", set_cookie_values.len());
+    tracing::debug!("[login_with_credentials] Set-Cookie headers ({} total):", set_cookie_values.len());
     for sc in &set_cookie_values {
-        tracing::info!("  Set-Cookie: {}", sc);
+        tracing::debug!("  Set-Cookie: {}", sc.split('=').next().unwrap_or(""));
     }
 
     // 200 or 302 both indicate the POST was accepted; anything else is an error.
@@ -350,7 +366,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         }
     }
 
-    tracing::info!(
+    tracing::debug!(
         "[login_with_credentials] extracted ipb_member_id='{}' ipb_pass_hash='{}'",
         if ipb_member_id.is_empty() { "<empty>" } else { "<set>" },
         if ipb_pass_hash.is_empty() { "<empty>" } else { "<set>" },
@@ -367,7 +383,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         ipb_member_id, ipb_pass_hash
     );
 
-    tracing::info!("[login_with_credentials] GETting {} for igneous", EXH_BASE);
+    tracing::debug!("[login_with_credentials] GETting {} for igneous", EXH_BASE);
 
     let exh_resp = client
         .get(EXH_BASE)
@@ -377,7 +393,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .map_err(|e| format!("Network error fetching igneous: {}", e))?;
 
     let exh_status = exh_resp.status();
-    tracing::info!("[login_with_credentials] exhentai response status: {}", exh_status);
+    tracing::debug!("[login_with_credentials] exhentai response status: {}", exh_status);
 
     let exh_set_cookies: Vec<String> = exh_resp
         .headers()
@@ -385,9 +401,10 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .iter()
         .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
         .collect();
-    tracing::info!("[login_with_credentials] exhentai Set-Cookie headers ({}):", exh_set_cookies.len());
+    tracing::debug!("[login_with_credentials] exhentai Set-Cookie headers ({}):", exh_set_cookies.len());
     for sc in &exh_set_cookies {
-        tracing::info!("  Set-Cookie: {}", sc);
+        // Cookie names only: values are credentials and must never be logged.
+        tracing::debug!("  Set-Cookie: {}", sc.split('=').next().unwrap_or(""));
     }
 
     // Step 4: Extract igneous.
@@ -396,7 +413,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         if let Some(pair) = sc.split(';').next() {
             let pair = pair.trim();
             if let Some(val) = pair.strip_prefix("igneous=") {
-                tracing::info!("[login_with_credentials] igneous value: '{}'", val);
+                tracing::debug!("[login_with_credentials] igneous present (len {})", val.len());
                 if val != "mystery" {
                     igneous = val.to_string();
                 }
@@ -463,7 +480,7 @@ pub async fn fetch_gallery_listing(
         None => format!("{}/", EXH_BASE),
     };
 
-    tracing::info!("[fetch_gallery_listing] requesting URL: {}", url);
+    tracing::debug!("[fetch_gallery_listing] requesting URL: {}", url);
 
     let response = client
         .get(&url)
@@ -485,7 +502,7 @@ pub async fn fetch_gallery_listing(
     match parser::parse_gallery_listing(&body) {
         Ok(listing) => {
             rate_limiter.report_success().await;
-            tracing::info!(
+            tracing::debug!(
                 "[fetch_gallery_listing] parsed: {} galleries, next_url={:?}, first_3_gids={:?}",
                 listing.galleries.len(),
                 listing.next_url,
@@ -743,7 +760,7 @@ pub async fn fetch_search_results(
 ) -> Result<ListingPage, String> {
     rate_limiter.wait().await;
 
-    tracing::info!("[fetch_search_results] requesting URL: {}", url);
+    tracing::debug!("[fetch_search_results] requesting URL: {}", url);
 
     let response = client
         .get(url)
@@ -765,7 +782,7 @@ pub async fn fetch_search_results(
     match parser::parse_gallery_listing(&body) {
         Ok(listing) => {
             rate_limiter.report_success().await;
-            tracing::info!(
+            tracing::debug!(
                 "[fetch_search_results] parsed: {} galleries, has_next={}, next_url={:?}",
                 listing.galleries.len(),
                 listing.next_url.is_some(),
@@ -832,7 +849,7 @@ pub async fn fetch_favorites_page(
 ) -> Result<(ListingPage, Vec<crate::models::FavoriteFolder>), String> {
     rate_limiter.wait().await;
 
-    tracing::info!("[fetch_favorites_page] requesting URL: {}", url);
+    tracing::debug!("[fetch_favorites_page] requesting URL: {}", url);
 
     let response = client
         .get(url)
@@ -887,7 +904,7 @@ pub async fn submit_favorite(
     };
     let note = if favcat.is_none() { "" } else { favnote };
 
-    tracing::info!(
+    tracing::debug!(
         "[submit_favorite] gid={} token={} favcat={} note_len={}",
         gid, token, favcat_str, note.len()
     );

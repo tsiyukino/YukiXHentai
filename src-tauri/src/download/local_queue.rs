@@ -252,7 +252,7 @@ async fn download_gallery(
     gid: i64,
     token: &str,
 ) -> bool {
-    tracing::info!("[local_queue] Starting download for gid={}", gid);
+    tracing::debug!("[local_queue] Starting download for gid={}", gid);
 
     // Step 1: Fetch gallery metadata via gdata API.
     let meta = match http::api::api_gallery_metadata(client, &[(gid, token.to_string())]).await {
@@ -278,7 +278,7 @@ async fn download_gallery(
         s.total_pages = Some(total_pages);
     }
 
-    tracing::info!(
+    tracing::debug!(
         "[local_queue] gid={} title={:?} pages={}",
         gid, title, total_pages
     );
@@ -291,7 +291,7 @@ async fn download_gallery(
 
     loop {
         if cancelled.load(Ordering::Relaxed) {
-            tracing::info!("[local_queue] Cancelled during page fetch for gid={}", gid);
+            tracing::debug!("[local_queue] Cancelled during page fetch for gid={}", gid);
             return false;
         }
         while paused.load(Ordering::Relaxed) {
@@ -338,7 +338,7 @@ async fn download_gallery(
 
     for (page_index, page_url) in all_page_urls.iter().enumerate() {
         if cancelled.load(Ordering::Relaxed) {
-            tracing::info!("[local_queue] Cancelled during image download for gid={}", gid);
+            tracing::debug!("[local_queue] Cancelled during image download for gid={}", gid);
             let _ = app.emit(
                 "local-download-progress",
                 LocalDownloadProgressEvent {

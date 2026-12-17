@@ -14,6 +14,8 @@
 ---
 
 Database: `{data_local_dir}/yukixhentai/yukixhentai.db`
+- Kept between launches (no longer emptied on exit). Bounded at startup by `maintenance` / `db::prune_stale_galleries` (see `storage.gallery_retention_days`).
+- Two connections: `conn` (read-write) and `reader` (read-only, used by `get_galleries`, `get_galleries_by_gids`, `search_galleries`, `get_gallery_pages`, `get_read_progress_batch`, `get_reading_history`, `get_gallery_by_gid`, `search_tags_autocomplete`, `list_cloud_favorites` and maintenance listings). WAL lets reads run while a write is in progress.
 - WAL mode enabled
 - Foreign keys enabled
 - Migration system: `schema_version` table tracks applied version number

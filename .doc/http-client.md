@@ -1,5 +1,5 @@
 # HTTP Client
-> Last updated: 2026-12-17 (SharedClient, timeouts, slot-reserving RateLimiter) | Affects: src-tauri/src/http/
+> Last updated: 2026-12-17 (ImageHostLimiter, native TLS only, log levels) | Affects: src-tauri/src/http/
 
 Third-party API facts (URLs, endpoints, HTML structure, auth) are in `.doc/facts/`. This file documents our implementation only.
 
@@ -16,6 +16,11 @@ Third-party API facts (URLs, endpoints, HTML structure, auth) are in `.doc/facts
 - **Reset:** `blocked_until` clears after the 30s window; failure counter resets to 0 on trip or on any `report_success()`.
 - **Failure conditions:** HTTP non-2xx status, HTTP 509, 509.gif detection, parse error.
 - **Purpose:** fundamental protection against ban loops — frontend can retry as fast as it wants, the backend enforces the pause on every request regardless.
+
+### ImageHostLimiter
+- **Signature:** `struct ImageHostLimiter(pub RateLimiter)`, `ImageHostLimiter::new()` (spacing `IMAGE_HOST_MIN_DELAY_MS` = 350 ms)
+- **Used by:** `ImageDownloadQueue` (reader) for `download_image` and the nl retry download. `LocalDownloadQueue` (bulk downloads) stays on the main limiter.
+- **Notes:** Full-size images come from image hosts, not exhentai.org. Sharing the 1 s limiter with page fetches capped reading at ~1 page/s. Same circuit breaker; 509 still pauses the queue with backoff.
 
 ### GdataRateLimiter
 - **Implementation:** `GdataRateLimiter` with burst tracking, Tauri managed state.
@@ -104,3 +109,10 @@ All ExHentai HTML parsing logic isolated here. Selectors and structure documente
 ### extract_imgkey_from_page_url
 - **Input:** Page URL string (`/s/{imgkey}/{gid}-{page}`)
 - **Output:** `Option<String>`
+
+## TLS
+- reqwest is built with its default TLS backend only (native-tls: SChannel on Windows, Security.framework on macOS/iOS, OpenSSL on Linux). The unused `rustls-tls` feature was removed, so only one TLS stack is compiled in. Behavior is unchanged: native-tls was already the one in use.
+
+## Logging
+- `tracing_subscriber` with `EnvFilter`. Default `warn,yukixhentai_lib=info`; override with `RUST_LOG`.
+- Per-request and per-thumbnail logs are `debug`. Cookie values are never logged (names only).

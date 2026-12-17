@@ -5,6 +5,7 @@ mod download;
 mod http;
 mod images;
 mod library;
+mod maintenance;
 mod models;
 
 use std::sync::Arc;
@@ -15,13 +16,19 @@ use db::DbState;
 use db::library::LibraryDbState;
 use download::ImageDownloadQueue;
 use download::local_queue::LocalDownloadQueue;
-use http::{GdataRateLimiter, RateLimiter, SharedClient};
+use http::{GdataRateLimiter, ImageHostLimiter, RateLimiter, SharedClient};
 use images::{OriginalsCache, PageThumbCache, ThumbCache};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Initialize tracing for structured logging.
-    tracing_subscriber::fmt::init();
+    // Structured logging. Default: warnings from dependencies, info from this
+    // app. Override with RUST_LOG (e.g. RUST_LOG=yukixhentai_lib=debug).
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,yukixhentai_lib=info")),
+        )
+        .init();
 
     let config_dir = dirs::config_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -35,7 +42,7 @@ pub fn run() {
     // alone would put cache files in the same directory as permanent data (library/).
     // We add a "cache" subdirectory so that {data_dir}/cache/ and {data_dir}/library/
     // are always distinct and clearing the cache can never touch library files.
-    let cache_dir = dirs::cache_dir()
+    let default_cache_dir = dirs::cache_dir()
         .unwrap_or_else(|| data_dir.clone())
         .join("yukixhentai")
         .join("cache");
@@ -47,10 +54,19 @@ pub fn run() {
     {
         let _ = std::fs::create_dir_all(&config_dir);
         let _ = std::fs::create_dir_all(&data_dir);
-        let _ = std::fs::create_dir_all(&cache_dir);
+        let _ = std::fs::create_dir_all(&default_cache_dir);
     }
 
     let config_state = ConfigState::load(config_dir.clone());
+
+    // The cache folder in use: the user's choice (inside an app-owned
+    // subfolder) or the platform default. Read once at startup; changing it in
+    // Settings offers a restart.
+    let cache_dir = {
+        let config = config_state.config.lock().unwrap();
+        config.storage.effective_cache_dir(&default_cache_dir)
+    };
+    let _ = std::fs::create_dir_all(&cache_dir);
 
     // One shared HTTP client (one connection pool) for the whole app, built from
     // the stored cookies if already logged in. login/logout replace it, and the
@@ -82,7 +98,7 @@ pub fn run() {
     };
     let download_cancellation = DownloadCancellation::new();
     let default_cache_dir_state = DefaultCacheDir {
-        path: cache_dir.clone(),
+        path: default_cache_dir.clone(),
     };
     let data_local_dir_state = DataLocalDir {
         path: data_dir.clone(),
@@ -93,10 +109,25 @@ pub fn run() {
     let gdata_rate_limiter_arc = Arc::new(gdata_rate_limiter);
     let db_state_arc = Arc::new(db_state);
     let db_state_for_exit = db_state_arc.clone(); // kept for on-exit cleanup
-    let history_retention_days = {
+    let (history_retention_days, maintenance_plan) = {
         let config = config_state.config.lock().unwrap();
-        config.history.retention_days
+        (
+            config.history.retention_days,
+            maintenance::MaintenancePlan {
+                cache_dir: cache_dir.clone(),
+                thumb_cache_max_bytes: config.storage.thumb_cache_max_mb.clamp(128, 8192) * 1024 * 1024,
+                read_cache_max_bytes: (config.storage.read_cache_max_mb.clamp(128, 4096) * 1024 * 1024) as i64,
+                gallery_retention_days: config.storage.gallery_retention_days.clamp(1, 365),
+            },
+        )
     };
+    let image_limiter_arc = Arc::new(ImageHostLimiter::new());
+    // Folders the webview may load images from (asset protocol), added at
+    // runtime because the cache and library folders are user-configurable.
+    let mut asset_dirs = vec![cache_dir.clone(), data_dir.clone(), library_dir_path_for_scope(&config_state, &data_dir)];
+    if let Ok(folders) = db_state_arc.legacy_local_folders() {
+        asset_dirs.extend(folders.into_iter().map(std::path::PathBuf::from));
+    }
     let originals_cache_arc = Arc::new(originals_cache);
 
     tauri::Builder::default()
@@ -120,11 +151,21 @@ pub fn run() {
         .manage(SpriteCache::new())
         .setup(move |app| {
             use tauri::Manager;
+            // Allow the webview to load images from the app's own folders only.
+            let scope = app.asset_protocol_scope();
+            for dir in &asset_dirs {
+                if let Err(e) = scope.allow_directory(dir, true) {
+                    tracing::warn!(dir = %dir.display(), error = %e, "could not add folder to asset scope");
+                }
+            }
+            // Bound the caches that are now kept between launches.
+            maintenance::spawn(db_state_arc.clone(), maintenance_plan);
             // Create the download queue now that we have an AppHandle.
             let queue = ImageDownloadQueue::new(
                 app.handle().clone(),
                 shared_client.clone(),
                 rate_limiter_arc.clone(),
+                image_limiter_arc.clone(),
                 db_state_arc.clone(),
                 originals_cache_arc.clone(),
             );
@@ -243,6 +284,8 @@ pub fn run() {
             commands::get_gallery_pages_batch,
             commands::get_gallery_image,
             commands::cancel_image_downloads,
+            commands::set_reader_focus,
+            commands::relaunch_app,
             commands::register_download_session,
             commands::update_read_progress,
             commands::get_read_progress,
@@ -299,30 +342,19 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
-                // Auto-clean old reading history before clearing ephemeral data.
+                // Exit stays fast: only trim old reading history. The browse
+                // database and image caches are kept so the next launch opens
+                // warm; `maintenance` bounds their size at startup instead.
                 if let Err(e) = db_state_for_exit.clean_old_reading_history(history_retention_days) {
                     tracing::warn!("Failed to clean reading history on exit: {}", e);
                 }
-                // Clear ephemeral browse DB on exit (keeps search_history, reading_sessions, reading_progress).
-                if let Err(e) = db_state_for_exit.clear_all() {
-                    tracing::warn!("Failed to clear yukixhentai.db on exit: {}", e);
-                }
-                // Clear cache directory contents (but not the directory itself).
-                // On iOS, cache eviction is managed by the OS — we skip aggressive
-                // cleanup on exit to avoid conflicts with backgrounding lifecycle.
-                #[cfg(not(target_os = "ios"))]
-                if cache_dir.exists() {
-                    if let Ok(entries) = std::fs::read_dir(&cache_dir) {
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if p.is_dir() {
-                                let _ = std::fs::remove_dir_all(&p);
-                            } else {
-                                let _ = std::fs::remove_file(&p);
-                            }
-                        }
-                    }
-                }
+                let _ = db_state_for_exit.checkpoint();
             }
         });
+}
+
+/// The library folder as configured at startup.
+fn library_dir_path_for_scope(config_state: &ConfigState, data_dir: &std::path::Path) -> std::path::PathBuf {
+    let config = config_state.config.lock().unwrap();
+    crate::library::library_dir(&config, data_dir)
 }

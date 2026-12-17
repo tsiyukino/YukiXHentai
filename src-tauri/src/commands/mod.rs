@@ -131,7 +131,7 @@ pub async fn login(
 pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
     {
-        tracing::info!("[open_login_window] command invoked");
+        tracing::debug!("[open_login_window] command invoked");
         use tauri::{utils::config::WebviewUrl, webview::WebviewWindowBuilder, Emitter, Manager};
         use url::Url;
 
@@ -153,7 +153,7 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
         .inner_size(900.0, 700.0)
         .resizable(true)
         .on_navigation(move |url: &Url| {
-            tracing::info!("[open_login_window] on_navigation: {}", url);
+            tracing::debug!("[open_login_window] on_navigation: {}", url);
             let query = url.query().unwrap_or("");
             if !query.contains(COOKIE_PARAM) {
                 return true;
@@ -165,7 +165,7 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
                 .map(|(_, v)| v.into_owned())
                 .unwrap_or_default();
 
-            tracing::info!("[open_login_window] received cookies: {} chars", cookie_str.len());
+            tracing::debug!("[open_login_window] received cookies: {} chars", cookie_str.len());
 
             let mut ipb_member_id = String::new();
             let mut ipb_pass_hash = String::new();
@@ -184,7 +184,7 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
                 }
             }
 
-            tracing::info!(
+            tracing::debug!(
                 "[open_login_window] parsed: member_id={} pass_hash={} igneous={}",
                 if ipb_member_id.is_empty() { "<empty>" } else { "<set>" },
                 if ipb_pass_hash.is_empty() { "<empty>" } else { "<set>" },
@@ -209,7 +209,7 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
                 return;
             }
             let url = payload.url().to_string();
-            tracing::info!("[open_login_window] page loaded: {}", url);
+            tracing::debug!("[open_login_window] page loaded: {}", url);
             if url.starts_with("https://forums.e-hentai.org/") && !url.contains("__exh_cookies__") {
                 let js = r#"
                     (function() {
@@ -225,10 +225,10 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-        tracing::info!("[open_login_window] window built, navigating");
+        tracing::debug!("[open_login_window] window built, navigating");
         let login_url: Url = LOGIN_URL.parse().expect("valid URL");
         win.navigate(login_url).map_err(|e| e.to_string())?;
-        tracing::info!("[open_login_window] navigate called");
+        tracing::debug!("[open_login_window] navigate called");
 
         Ok(())
     }
@@ -378,7 +378,7 @@ async fn download_thumbs_sequential(
         to_download.push((g.gid, g.thumb_url.clone()));
     }
 
-    tracing::info!(
+    tracing::debug!(
         "THUMB_BATCH: total={}, already_cached={}, to_download={}",
         galleries.len(),
         galleries.len() - to_download.len(),
@@ -422,7 +422,7 @@ async fn download_thumbs_sequential(
         set.spawn(async move {
             let _permit = permit; // released when this task ends
 
-            tracing::info!("THUMB_DOWNLOAD: gid={}, url={}", gid, thumb_url);
+            tracing::debug!("THUMB_DOWNLOAD: gid={}, url={}", gid, thumb_url);
 
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(20),
@@ -515,7 +515,7 @@ async fn download_thumbs_sequential(
 
                     match response.bytes().await {
                         Ok(bytes) => {
-                            tracing::info!("THUMB_SUCCESS: gid={}, size={}", gid, bytes.len());
+                            tracing::debug!("THUMB_SUCCESS: gid={}, size={}", gid, bytes.len());
                             *consec_failures.lock().unwrap() = 0;
                             match thumb_cache.save(gid, &bytes) {
                                 Ok(path) => {
@@ -555,7 +555,7 @@ async fn download_thumbs_sequential(
 
     let dl = *downloaded.lock().unwrap();
     let rj = *rejected.lock().unwrap();
-    tracing::info!("THUMB_BATCH_DONE: downloaded={}, rejected={}", dl, rj);
+    tracing::debug!("THUMB_BATCH_DONE: downloaded={}, rejected={}", dl, rj);
     dl
 }
 
@@ -693,12 +693,12 @@ pub async fn sync_next_page(
         cursor.clone()
     };
 
-    tracing::info!("[sync_next_page] fetching cursor={:?}", cursor_url);
+    tracing::debug!("[sync_next_page] fetching cursor={:?}", cursor_url);
 
     let listing = http::fetch_gallery_listing(&client, &rate_limiter, cursor_url.as_deref()).await?;
 
     let has_more = listing.next_url.is_some();
-    tracing::info!("[sync_next_page] got {} galleries, has_more={}, next_url={:?}", listing.galleries.len(), has_more, &listing.next_url);
+    tracing::debug!("[sync_next_page] got {} galleries, has_more={}, next_url={:?}", listing.galleries.len(), has_more, &listing.next_url);
 
     // Destructure to avoid partial-move issues.
     let next_url = listing.next_url;
@@ -715,7 +715,7 @@ pub async fn sync_next_page(
     db_state.upsert_galleries_browse(&galleries)?;
     let gids: Vec<i64> = galleries.iter().map(|g| g.gid).collect();
     let result_galleries = db_state.get_galleries_by_gids(&gids)?;
-    tracing::info!("[sync_next_page] returning {} galleries (thumbnails are demand-driven)", result_galleries.len());
+    tracing::debug!("[sync_next_page] returning {} galleries (thumbnails are demand-driven)", result_galleries.len());
 
     // Thumbnails are NOT downloaded automatically here.
     // The frontend calls `download_thumbnails_for_gids` for visible galleries only.
@@ -744,7 +744,7 @@ pub async fn download_thumbnails_for_gids(
     // Look up galleries from DB to get their thumb_urls.
     let galleries = db_state.get_galleries_by_gids(&gids)?;
 
-    tracing::info!(
+    tracing::debug!(
         "[download_thumbnails_for_gids] requested={}, found_in_db={}",
         gids.len(),
         galleries.len()
@@ -769,7 +769,7 @@ pub async fn reset_sync_cursor(
     sync_cursor: State<'_, SyncCursor>,
 ) -> Result<(), String> {
     let mut cursor = sync_cursor.next_url.lock().map_err(|e| e.to_string())?;
-    tracing::info!("[reset_sync_cursor] cursor was {:?}, resetting to None", *cursor);
+    tracing::debug!("[reset_sync_cursor] cursor was {:?}, resetting to None", *cursor);
     *cursor = None;
     Ok(())
 }
@@ -1047,7 +1047,7 @@ pub async fn set_active_detail_gallery(
     let mut active = cancellation.active_gid.lock().map_err(|e| e.to_string())?;
     let prev = *active;
     *active = gid;
-    tracing::info!("[set_active_detail_gallery] {:?} -> {:?}", prev, gid);
+    tracing::debug!("[set_active_detail_gallery] {:?} -> {:?}", prev, gid);
     Ok(())
 }
 
@@ -1072,13 +1072,13 @@ pub async fn get_gallery_pages(
     // On force refresh, clear the page thumbnail cache for this gallery.
     if force_refresh.unwrap_or(false) {
         let _ = page_thumb_cache.clear_gallery(gid);
-        tracing::info!("[get_gallery_pages] Force refresh: cleared page thumb cache for gid={}", gid);
+        tracing::debug!("[get_gallery_pages] Force refresh: cleared page thumb cache for gid={}", gid);
     }
 
     // Check if we already have pages cached in DB (unless force refresh requested).
     if !force_refresh.unwrap_or(false) && db_state.has_gallery_pages(gid)? {
         let pages = db_state.get_gallery_pages(gid)?;
-        tracing::info!(
+        tracing::debug!(
             "[get_gallery_pages] GALLERY_PAGES_PARSED: gid={} total_pages={} source=db_cache",
             gid, pages.len()
         );
@@ -1134,7 +1134,7 @@ pub async fn get_gallery_pages(
 
         // DEBUG: Log what we parsed from each detail page.
         let prev_count = all_page_urls.len();
-        tracing::info!(
+        tracing::debug!(
             "[get_gallery_pages] gid={} detail_page=p{}: parsed {} page_urls, {} thumb_urls, total_pages={}, next={:?}",
             gid, detail_page, result.page_urls.len(), result.thumb_urls.len(),
             result.total_pages, result.next_detail_page
@@ -1190,7 +1190,7 @@ pub async fn get_gallery_pages(
     {
         let unique_thumbs: std::collections::HashSet<&str> =
             all_thumb_urls.iter().map(|s| s.as_str()).collect();
-        tracing::info!(
+        tracing::debug!(
             "[get_gallery_pages] GALLERY_PAGES_PARSED: gid={} total_pages={} unique_thumb_urls={} detail_pages_fetched={} source=fetch",
             gid, all_page_urls.len(), unique_thumbs.len(), detail_page + 1
         );
@@ -1315,7 +1315,7 @@ pub async fn get_gallery_pages_batch(
     };
     let client = shared_client.get_or_build(&cookies)?;
 
-    tracing::info!("[get_gallery_pages_batch] gid={} fetching detail_page=p{}", gid, detail_page);
+    tracing::debug!("[get_gallery_pages_batch] gid={} fetching detail_page=p{}", gid, detail_page);
 
     let result = http::fetch_gallery_detail(
         &client,
@@ -1348,7 +1348,7 @@ pub async fn get_gallery_pages_batch(
         let db_count = db_state.get_gallery_pages(gid).unwrap_or_default().len();
         if db_count > 0 { db_count } else { (detail_page as usize) * batch_size }
     };
-    tracing::info!(
+    tracing::debug!(
         "[get_gallery_pages_batch] GALLERY_DETAIL_PAGES_FETCHED: gid={} detail_page=p{} base_index={} pages_per_batch={:?}",
         gid, detail_page, base_index, pages_per_batch
     );
@@ -1384,7 +1384,7 @@ pub async fn get_gallery_pages_batch(
     // Use upsert so we can store pages incrementally without needing all at once.
     db_state.upsert_gallery_pages(gid, &pages_data)?;
 
-    tracing::info!(
+    tracing::debug!(
         "[get_gallery_pages_batch] GALLERY_DETAIL_PAGES_FETCHED: gid={} detail_page=p{} pages_parsed={} total_pages={} has_next={} base_index={}",
         gid, detail_page, batch_pages.len(), total_pages, has_next, base_index
     );
@@ -1452,6 +1452,29 @@ pub async fn get_gallery_image(
     rx.await.map_err(|_| "Download request cancelled".to_string())?
 }
 
+/// Tell the reader download queue which page is on screen, so it downloads
+/// that page and its neighbours first and drops queued pages far away.
+/// Pass `gid: null` when the reader closes.
+#[tauri::command]
+pub async fn set_reader_focus(
+    gid: Option<i64>,
+    page_index: i32,
+    download_queue: State<'_, ImageDownloadQueue>,
+) -> Result<(), String> {
+    match gid {
+        Some(gid) => download_queue.set_focus(gid, page_index),
+        None => download_queue.clear_focus(),
+    }
+    Ok(())
+}
+
+/// Restart the app (used after changing the cache or library folder, which
+/// are read at startup).
+#[tauri::command]
+pub fn relaunch_app(app: tauri::AppHandle) {
+    app.restart();
+}
+
 /// Cancel all in-progress and queued image downloads for a gallery.
 /// Called when the reader closes or when navigating away from a gallery.
 #[tauri::command]
@@ -1459,7 +1482,7 @@ pub async fn cancel_image_downloads(
     gid: Option<i64>,
     download_cancellation: State<'_, DownloadCancellation>,
 ) -> Result<(), String> {
-    tracing::info!("[cancel_image_downloads] gid={:?}", gid);
+    tracing::debug!("[cancel_image_downloads] gid={:?}", gid);
     match gid {
         Some(gid) => download_cancellation.cancel(gid),
         None => download_cancellation.cancel_all(),
@@ -1474,7 +1497,7 @@ pub async fn register_download_session(
     gid: i64,
     download_cancellation: State<'_, DownloadCancellation>,
 ) -> Result<(), String> {
-    tracing::info!("[register_download_session] gid={}", gid);
+    tracing::debug!("[register_download_session] gid={}", gid);
     download_cancellation.register(gid);
     Ok(())
 }

@@ -93,6 +93,16 @@
 - **Events emitted:** `image-download-progress` (per image, status updates during download)
 - **Notes:** Returns local file path to full-size image. Checks cache first; if uncached, submits to `ImageDownloadQueue` and awaits result. When `imgkey` + `showkey` provided, queue uses showpage API fast path (single POST instead of HTML page fetch). Falls back to HTML scraping on API failure. Emits progress events for UI feedback. Checks `DownloadCancellation` flag — returns error if gallery downloads have been cancelled.
 
+## set_reader_focus
+- **Signature:** `invoke("set_reader_focus", { gid: number | null, pageIndex: number }) -> void`
+- **Used by:** `api/reader.ts` (`setReaderFocus`), `GalleryReader.svelte` (page change, close)
+- **Notes:** Tells `ImageDownloadQueue` which page is on screen. The queue downloads the waiting page nearest to it next (forward pages first) and drops queued pages of that gallery more than `FOCUS_KEEP_DISTANCE` (12) pages away; their callers get `"Download cancelled"`. `gid: null` clears the focus.
+
+## relaunch_app
+- **Signature:** `invoke("relaunch_app") -> never`
+- **Used by:** `SettingsPage.svelte` (after changing cache or library folder)
+- **Notes:** Restarts the app via `AppHandle::restart`. Cache and library folders are read at startup.
+
 ## cancel_image_downloads
 - **Signature:** `invoke("cancel_image_downloads", { gid: number | null }) -> void`
 - **Used by:** `GalleryReader.svelte` (onDestroy, handleClose, gallery change)
@@ -166,7 +176,7 @@
 ## set_cache_dir
 - **Signature:** `invoke("set_cache_dir", { path: string }) -> void`
 - **Used by:** `SettingsPage.svelte`
-- **Notes:** Sets a custom cache directory. Pass empty string to reset to platform default. Does NOT move existing cache files — starts fresh in new location. Validates path exists or creates it. Persists to `[storage].cache_dir` in config.toml. Requires restart to take effect.
+- **Notes:** Sets a custom cache directory. Pass empty string to reset to platform default. Does NOT move existing cache files — starts fresh in new location. Validates path exists or creates it. Persists to `[storage].cache_dir` in config.toml. Read at startup: call `relaunch_app` to apply. The app caches inside `{path}/YukiXHentai Cache/`.
 
 ## clear_image_cache
 - **Signature:** `invoke("clear_image_cache") -> number`

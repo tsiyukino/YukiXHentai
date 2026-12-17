@@ -1,13 +1,15 @@
 # Image Pipeline
-> Last updated: 2026-03-24 (LRU read cache for originals) | Affects: src-tauri/src/images/, src-tauri/src/download/, src-tauri/src/commands/
+> Last updated: 2026-12-17 (persistent cache + startup maintenance, priority reader queue) | Affects: src-tauri/src/images/, src-tauri/src/download/, src-tauri/src/commands/
 
 ## Cache directory
 - Default: `{platform_cache_dir}/yukixhentai/` (Windows: `%LOCALAPPDATA%/yukixhentai/`)
 - Configurable via `[storage].cache_dir` in config.toml (set via `set_cache_dir` IPC).
 - All three caches (originals, page-thumbs, thumbs) live under this base.
-- Changing the cache dir requires restart (caches are initialized once at startup).
+- A custom dir is used as `{custom}/YukiXHentai Cache/` (app-owned subfolder). Changing it requires restart (`relaunch_app`).
 - `clear_image_cache` IPC command deletes all cached files and clears DB paths.
-- On program exit, all cache directory contents are deleted automatically (RunEvent::Exit hook in lib.rs). The directory itself is preserved; only its contents are removed.
+- **Kept between launches.** Exit only trims old reading history and checkpoints the WAL. The old exit wipe (delete every cache file, empty the browse DB, VACUUM) made closing slow and every launch cold.
+- **Startup maintenance** (`maintenance.rs`, background thread, ~8 s after launch): prune stale browse galleries (`storage.gallery_retention_days`) and their thumbs; reconcile `read_cache_index` with files on disk and enforce `storage.read_cache_max_mb`; trim `thumbs/` + `page-thumbs/` oldest-first to `storage.thumb_cache_max_mb`; reset `thumb_path`s whose files are gone.
+- **Webview access:** the asset protocol scope is the cache dir, data dir, library dir (added at runtime in `lib.rs` setup) plus the default app folders in `tauri.conf.json`. Nothing else on disk is readable from the webview.
 
 ## OriginalsCache
 - **Signature:** `struct OriginalsCache { base_dir: PathBuf }`
@@ -113,14 +115,21 @@
 - **Viewport-driven thumbnails:** Thumbnails are only requested for galleries visible in the virtual scroll viewport. When a quick filter is active, `onVisibleRangeChanged` operates on the filtered list, so hidden galleries never trigger thumbnail downloads. `thumbnail-ready` events update gallery `thumb_path` in the store.
 
 ## ImageDownloadQueue (download/mod.rs)
-- **Signature:** `struct ImageDownloadQueue { sender: mpsc::Sender<DownloadRequest> }`
-- **Used by:** `commands::get_gallery_image`, Tauri managed state
+- **Signature:** `struct ImageDownloadQueue` — `submit(gid, page_index, page_url, showpage, cancel_flag) -> oneshot::Receiver`, `set_focus(gid, page_index)`, `clear_focus()`
+- **Used by:** `commands::get_gallery_image`, `commands::set_reader_focus`, Tauri managed state
 - **Notes:** Background tokio task processes download requests. Created in `lib.rs` `.setup()`.
+
+### Priority
+- Waiting requests sit in a list, not a FIFO. The next one started is the closest to the reader's focus page in the focused gallery (distance d forward ranks 2d, backward 2d+1), then other galleries oldest first.
+- `set_focus` drops waiting pages of the focused gallery more than `FOCUS_KEEP_DISTANCE` (12) pages away, answering them `"Download cancelled"`.
+- Duplicate requests for a page (waiting or in flight) share one download.
+- The pick happens after the semaphore permit and spacing tick, so it uses the latest focus.
 
 ### Concurrency & spacing
 - Max 3 concurrent downloads via `tokio::sync::Semaphore`
 - 300ms delay between starting downloads via `tokio::time::interval`
-- 15s timeout per image download pipeline (fetch page + download image)
+- 60s timeout per image download pipeline (fetch page + download image); stalls are caught earlier by the client's 30s read timeout
+- Image bytes use `ImageHostLimiter` (350 ms spacing); viewer-page HTML fetches use the main 1 s `RateLimiter`
 - Oneshot channel send failures are logged (caller may have cancelled)
 
 ### Download cancellation

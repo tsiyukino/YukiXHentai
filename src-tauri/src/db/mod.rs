@@ -1,4 +1,5 @@
 pub mod library;
+mod maintenance;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -15,7 +16,12 @@ const CURRENT_SCHEMA_VERSION: i32 = 13;
 
 /// Thread-safe database handle, stored as Tauri managed state.
 pub struct DbState {
+    /// Read-write connection. All writes go through here.
     pub conn: Mutex<Connection>,
+    /// Read-only connection for hot list queries (grid, search, reader pages,
+    /// history). WAL lets it read while `conn` is writing, so scrolling the
+    /// grid never waits behind a batch of thumbnail-path updates.
+    reader: Mutex<Connection>,
 }
 
 impl DbState {
@@ -32,10 +38,22 @@ impl DbState {
             .map_err(|e| e.to_string())?;
         apply_performance_pragmas(&conn)?;
 
-        let state = Self {
+        // Migrations must finish before the read connection is opened so it
+        // sees the final schema.
+        let mut state = Self {
             conn: Mutex::new(conn),
+            reader: Mutex::new(Connection::open_in_memory().map_err(|e| e.to_string())?),
         };
         state.run_migrations()?;
+        let reader = Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(|e| e.to_string())?;
+        apply_performance_pragmas(&reader)?;
+        state.reader = Mutex::new(reader);
         Ok(state)
     }
 
@@ -149,29 +167,6 @@ impl DbState {
         Ok(())
     }
 
-    /// Delete all data rows from every table and VACUUM.
-    /// Called on exit to keep the ephemeral browse/cache DB small.
-    pub fn clear_all(&self) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        // Disable FK enforcement so deleting galleries does not cascade into
-        // reading_sessions / reading_progress / search_history (those are kept).
-        conn.execute_batch(
-            "PRAGMA foreign_keys = OFF;
-             DELETE FROM gallery_tags;
-             DELETE FROM gallery_pages;
-             DELETE FROM local_gallery_pages;
-             DELETE FROM local_tags;
-             DELETE FROM cloud_favorites;
-             DELETE FROM favorite_folders;
-             DELETE FROM read_cache_index;
-             DELETE FROM filter_presets;
-             DELETE FROM galleries;
-             PRAGMA foreign_keys = ON;
-             VACUUM;",
-        ).map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
     /// Delete reading sessions (and orphaned reading_progress) older than `days` days.
     /// Called on exit based on `history.retention_days` config. 0 = keep forever.
     pub fn clean_old_reading_history(&self, days: i64) -> Result<(), String> {
@@ -261,9 +256,15 @@ fn upsert_gallery_browse_on(conn: &Connection, gallery: &Gallery) -> Result<(), 
     if existing_source.as_deref() == Some("api") {
         // Already enriched — only update thumb_url/thumb_path (browse may have fresher thumbnails).
         conn.prepare_cached(
-            "UPDATE galleries SET thumb_url = ?1, thumb_path = COALESCE(?2, galleries.thumb_path) WHERE gid = ?3",
+            "UPDATE galleries SET thumb_url = ?1, thumb_path = COALESCE(?2, galleries.thumb_path), updated_at = ?4 WHERE gid = ?3",
         )
-        .and_then(|mut stmt| stmt.execute(params![gallery.thumb_url, gallery.thumb_path, gallery.gid]))
+        .and_then(|mut stmt| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            stmt.execute(params![gallery.thumb_url, gallery.thumb_path, gallery.gid, now])
+        })
         .map_err(|e| e.to_string())?;
         return Ok(());
     }
@@ -391,7 +392,7 @@ impl DbState {
 
     /// Get a page of galleries ordered by posted date descending.
     pub fn get_galleries(&self, offset: i64, limit: i64) -> Result<GalleryPage, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
 
         let total_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM galleries", [], |row| row.get(0))
@@ -464,7 +465,7 @@ impl DbState {
         if gids.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let placeholders: Vec<String> = gids.iter().enumerate().map(|(i, _)| format!("?{}", i + 1)).collect();
         let sql = format!(
             "SELECT gid, token, title, title_jpn, category, thumb_url, thumb_path,
@@ -545,7 +546,7 @@ impl DbState {
         offset: i64,
         limit: i64,
     ) -> Result<GalleryPage, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
 
         let mut where_clauses: Vec<String> = Vec::new();
         let mut params_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -932,7 +933,7 @@ impl DbState {
 
     /// Get all page entries for a gallery.
     pub fn get_gallery_pages(&self, gid: i64) -> Result<Vec<GalleryPageEntry>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
                 "SELECT page_index, page_url, image_path, thumb_url, imgkey FROM gallery_pages WHERE gid = ?1 ORDER BY page_index",
@@ -1027,7 +1028,7 @@ impl DbState {
         if gids.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let placeholders: Vec<String> = gids.iter().enumerate().map(|(i, _)| format!("?{}", i + 1)).collect();
         let sql = format!(
             "SELECT gid, last_page_read, total_pages, last_read_at, is_completed
@@ -1077,7 +1078,7 @@ impl DbState {
     }
 
     pub fn get_reading_history(&self, limit: i64, offset: i64) -> Result<Vec<ReadingSession>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, gid, opened_at, closed_at, pages_read
@@ -1208,7 +1209,7 @@ impl DbState {
 
     /// List all cloud favorites ordered by added_at DESC.
     pub fn list_cloud_favorites(&self) -> Result<Vec<CloudFavorite>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
                 "SELECT gid, token, favcat, favnote, added_at FROM cloud_favorites ORDER BY added_at DESC",
@@ -1425,7 +1426,7 @@ impl DbState {
 
     /// Get a gallery by gid. Returns None if not found.
     pub fn get_gallery_by_gid(&self, gid: i64) -> Result<Option<Gallery>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let result = conn
             .query_row(
                 "SELECT gid, token, title, title_jpn, category, thumb_url, thumb_path,
@@ -1816,7 +1817,7 @@ impl DbState {
     /// Queries the gallery_tags table with LIKE matching on name and namespace:name.
     /// Returns up to `limit` distinct (namespace, name) pairs ordered by name.
     pub fn search_tags_autocomplete(&self, query: &str, limit: i64) -> Result<Vec<TagSuggestion>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.reader.lock().map_err(|e| e.to_string())?;
         let pattern = format!("%{}%", query.to_lowercase());
         let mut stmt = conn
             .prepare(
