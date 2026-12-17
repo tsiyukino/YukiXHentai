@@ -16,6 +16,12 @@ Notification: tsiyukino@gmail.com on success/failure
 Start it by pushing a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`) or with
 "Run workflow" in the Actions tab. Review the draft, then publish it.
 
+### Desktop builds fail on a cache hit: "failed to read plugin permissions"
+**Cause:** `swatinem/rust-cache` restores `target/` but not the unpacked crate sources in
+`~/.cargo/registry/src`. Cargo sees the dependencies as fresh, but Tauri's build script
+still reads plugin permission files (e.g. `tauri-plugin-edge-to-edge/permissions/...`) from there.
+**Fix:** A `cargo fetch` step after the cache restore unpacks the sources again.
+
 ## Install flow
 1. Push to master → Codemagic auto-triggers
 2. Download `.ipa` from Artifacts (~25 min build)
@@ -50,8 +56,8 @@ toolchain when it is installed (GitHub's macOS images have it), so the Swift com
 libraries are not found (tauri-apps/tauri#14864).
 **Fix:** In `project.yml` and `project.pbxproj`, use
 `$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain` instead of `$(TOOLCHAIN_DIR)`
-(same change as tauri-apps/tauri#14921). The release workflow also build-checks iOS on
-PRs that touch `src-tauri/gen/apple/`.
+(same change as tauri-apps/tauri#14921). The release workflow also build-checks every
+platform (nothing is published) on PRs that touch `src-tauri/gen/apple/` or the workflow.
 
 ### `npm install` fails: EBADPLATFORM for rollup-win32-x64-msvc
 **Cause:** package-lock.json had Windows-only rollup packages without `"optional": true`.

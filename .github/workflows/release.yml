@@ -9,7 +9,7 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
-  # Build-check the iOS app on PRs that touch the iOS project or this file.
+  # Build-check every platform on PRs that touch the iOS project or this file.
   # Nothing is published from a PR run.
   pull_request:
     paths:
@@ -26,7 +26,6 @@ concurrency:
 jobs:
   desktop:
     name: Desktop (${{ matrix.name }})
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +63,12 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
+      # rust-cache restores target/ but not the unpacked crate sources. Tauri's
+      # build script reads plugin permission files from those sources, so a
+      # cache hit failed with "failed to read plugin permissions". Unpack them.
+      - name: Unpack crate sources
+        run: cargo fetch --manifest-path src-tauri/Cargo.toml
+
       - name: Install frontend dependencies
         run: npm ci || npm install --force
 
@@ -71,7 +76,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          # No tag on PR runs: tauri-action then only builds and publishes nothing.
+          tagName: ${{ github.event_name != 'pull_request' && (github.ref_type == 'tag' && github.ref_name || 'v__VERSION__') || '' }}
           releaseName: 'YukiXHentai v__VERSION__'
           releaseBody: 'Desktop installers and the unsigned iOS IPA (sideload with AltStore, see .doc/ios-build.md).'
           releaseDraft: true
@@ -97,6 +103,12 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+
+      # rust-cache restores target/ but not the unpacked crate sources. Tauri's
+      # build script reads plugin permission files from those sources, so a
+      # cache hit failed with "failed to read plugin permissions". Unpack them.
+      - name: Unpack crate sources
+        run: cargo fetch --manifest-path src-tauri/Cargo.toml
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
