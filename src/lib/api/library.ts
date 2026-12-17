@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { LocalReaderGallery } from "$lib/stores/localLibrary";
 import type { Gallery } from "$lib/api/galleries";
 
 export interface LocalPage {
@@ -9,20 +8,6 @@ export interface LocalPage {
   source_url?: string;
   width?: number;
   height?: number;
-}
-
-/** Build a LocalReaderGallery from a gallery title/gid and its pages array. */
-export function buildLocalReaderGallery(
-  gid: number,
-  title: string,
-  pages: LocalPage[]
-): LocalReaderGallery {
-  return {
-    gid,
-    title,
-    pages: pages.map(p => ({ page_index: p.page_index, file_path: p.file_path })),
-    total_pages: pages.length,
-  };
 }
 
 export interface ReadCacheStats {

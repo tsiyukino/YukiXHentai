@@ -1,5 +1,5 @@
 # Frontend Stores
-> Last updated: 2026-03-28 (deviceClass, sidebarDrawerOpen added) | Affects: src/lib/stores/
+> Last updated: 2026-12-17 (one reader for online and local; layout, cover, auto-advance prefs) | Affects: src/lib/stores/
 
 ## Local library stores (stores/localLibrary.ts)
 
@@ -7,30 +7,8 @@
 - **Shape:** `Writable<Gallery | null>`
 - **Default:** `null`
 - **Used by:** `LocalPage.svelte` (via `LocalGalleryCard` — sets on card click), `LocalGalleryDetail.svelte` (reads; sets null on close)
-- **Notes:** Non-null when the local detail panel is open. Independent from `detailGallery` (online flow). `LocalGalleryCard` sets it directly on click — no `onOpen` callback needed.
+- **Notes:** Non-null when the local detail panel is open. Independent from `detailGallery` (online flow). `LocalGalleryCard` sets it directly on click — no `onOpen` callback needed. Local galleries open in the shared `GalleryReader` (`readerLocal = true`); there is no separate local reader or local reader stores.
 
-### localReaderGallery
-- **Shape:** `Writable<LocalReaderGallery | null>`
-- **Type:** `{ gid: number, title: string, pages: LocalReaderPage[], total_pages: number }`
-- **Default:** `null`
-- **Used by:** `LocalGalleryDetail.svelte` (writer), `LocalGalleryReader.svelte` (reader)
-- **Notes:** Non-null when the local reader is open. Built from `LocalPage[]` returned by `get_local_gallery_pages`. `pages[i].file_path` is the raw filesystem path — **snake_case**, never camelCase.
-
-### localReaderPage
-- **Shape:** `Writable<number>`
-- **Default:** `0`
-- **Used by:** `LocalGalleryDetail.svelte` (sets initial page), `LocalGalleryReader.svelte` (navigation)
-
-### localReaderMode
-- **Shape:** `Writable<"page" | "scroll">`
-- **Default:** `"page"`
-- **Used by:** `LocalGalleryDetail.svelte` (sets on open), `LocalGalleryReader.svelte`
-
-### localReaderSourceGallery
-- **Shape:** `Writable<Gallery | null>`
-- **Default:** `null`
-- **Used by:** `LocalGalleryDetail.svelte` (writer — saves gallery before opening reader), `LocalGalleryReader.svelte` (reader — restores detail on close)
-- **Notes:** Mirrors `readerSourceGallery` in the online reader flow. Set by detail immediately before clearing `$localDetailGallery`. Read and cleared by reader on close to restore the detail panel.
 
 ## Auth stores (stores/auth.ts)
 
@@ -97,9 +75,13 @@
 ### readerPage / readerSessionId
 - Reader navigation state.
 
-### readerMode / readerDirection / readerFit
-- **Shape:** `Writable<"page"|"scroll">`, `Writable<"ltr"|"rtl">`, `Writable<"screen"|"width">`
-- **Notes:** Reader preferences, persisted to localStorage (`yx-reader-mode`, `yx-reader-dir`, `yx-reader-fit`).
+### readerMode / readerDirection / readerFit / readerLayout / readerCoverAlone / readerAutoInterval
+- **Shape:** `Writable<"page"|"scroll">`, `Writable<"ltr"|"rtl">`, `Writable<"contain"|"width">`, `Writable<"single"|"double">`, `Writable<"on"|"off">`, `Writable<"3"|"5"|"8"|"12">`
+- **Notes:** Reader preferences, persisted to localStorage (`yx-reader-mode`, `yx-reader-dir`, `yx-reader-fit`, `yx-reader-layout`, `yx-reader-cover-alone`, `yx-reader-auto`). Shared by online and local galleries.
+
+### readerLocal
+- **Shape:** `Writable<boolean>`, default `false`
+- **Notes:** True while the reader shows a local-library gallery. Set by `LocalGalleryDetail` before it sets `readerGallery`; reset by the reader on close. Decides the session kind, `isLocal` for progress and reading sessions, and which detail page the reader returns to.
 
 ## Gallery session (stores/gallerySession.svelte.ts)
 

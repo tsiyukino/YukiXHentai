@@ -19,11 +19,24 @@ export const readerDirection = persisted<"ltr" | "rtl">("yx-reader-dir", "ltr", 
 /** How a page fits the screen in page mode: whole page, or full width (scroll down the page). */
 export const readerFit = persisted<"contain" | "width">("yx-reader-fit", "contain", ["contain", "width"]);
 
+/** Page layout in page mode: one page, or two pages side by side (like an open book). */
+export const readerLayout = persisted<"single" | "double">("yx-reader-layout", "single", ["single", "double"]);
+
+/** In the two-page layout, show the first page (the cover) on its own so the
+ *  pages after it pair up the way the printed book does. */
+export const readerCoverAlone = persisted<"on" | "off">("yx-reader-cover-alone", "on", ["on", "off"]);
+
+/** Seconds between pages when auto-advance is playing. */
+export const readerAutoInterval = persisted<"3" | "5" | "8" | "12">("yx-reader-auto", "5", ["3", "5", "8", "12"]);
+
+/** True when the open gallery is from the local library (pages are files on disk). */
+export const readerLocal = writable<boolean>(false);
+
 /** Reading session ID (from start_reading_session). */
 export const readerSessionId = writable<number | null>(null);
 
 /** The Gallery (detail store type) that was open when the reader was launched.
- *  Used to navigate back to the detail page when closing the reader. */
+ *  Used to navigate back to the detail page (online or local) when closing the reader. */
 export const readerSourceGallery = writable<Gallery | null>(null);
 
 /** A writable store mirrored to localStorage (UI preference only). */

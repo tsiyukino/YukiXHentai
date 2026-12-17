@@ -3,9 +3,10 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { t } from "$lib/i18n";
   import { categoryColor } from "$lib/utils/category";
-  import { localDetailGallery, localReaderGallery, localReaderPage, localReaderMode, localReaderSourceGallery } from "$lib/stores/localLibrary";
+  import { localDetailGallery } from "$lib/stores/localLibrary";
+  import { readerGallery, readerPage, readerLocal, readerSessionId, readerSourceGallery } from "$lib/stores/reader";
   import { libraryRefreshTick } from "$lib/stores/ui";
-  import { getLocalGalleryPages, deleteLocalGallery, buildLocalReaderGallery } from "$lib/api/library";
+  import { getLocalGalleryPages, deleteLocalGallery } from "$lib/api/library";
   import { getLocalReadProgress, startLocalReadingSession } from "$lib/api/reader";
   import LocalMetadataEditor from "./LocalMetadataEditor.svelte";
   import type { LocalPage } from "$lib/api/library";
@@ -63,11 +64,21 @@
     }
   }
 
-  function openReader(startPage: number) {
-    $localReaderPage = startPage;
-    $localReaderMode = "page";
-    $localReaderSourceGallery = gallery!;
-    $localReaderGallery = buildLocalReaderGallery(gallery!.gid, gallery!.title, pages);
+  /** Open the shared reader (the same one online galleries use) on this local gallery. */
+  function openReader(startPage: number, sessionId: number | null) {
+    const g = gallery!;
+    $readerLocal = true;
+    $readerSessionId = sessionId;
+    $readerPage = Math.max(0, Math.min(startPage, pages.length - 1));
+    $readerSourceGallery = g;
+    $readerGallery = {
+      gid: g.gid,
+      token: g.token,
+      title: g.title,
+      pages: [],
+      total_pages: pages.length,
+      showkey: null,
+    };
     $localDetailGallery = null;
   }
 
@@ -77,14 +88,14 @@
       const progress = await getLocalReadProgress(gallery.gid);
       if (progress && !progress.is_completed) startPage = progress.last_page_read;
     } catch { /* ignore */ }
-    await startLocalReadingSession(gallery.gid, Math.floor(Date.now() / 1000)).catch(() => {});
-    openReader(startPage);
+    const sessionId = await startLocalReadingSession(gallery.gid, Math.floor(Date.now() / 1000)).catch(() => null);
+    openReader(startPage, sessionId);
   }
 
   async function handleOpenPage(pageIdx: number) {
     if (!gallery || pages.length === 0) return;
-    await startLocalReadingSession(gallery.gid, Math.floor(Date.now() / 1000)).catch(() => {});
-    openReader(pageIdx);
+    const sessionId = await startLocalReadingSession(gallery.gid, Math.floor(Date.now() / 1000)).catch(() => null);
+    openReader(pageIdx, sessionId);
   }
 
   async function handleDelete() {
