@@ -141,7 +141,7 @@
         <div class="top-info">
           <div class="title-row">
             <h2>{gallery.title}</h2>
-            <span class="category-badge" style="background:{catColor}">{gallery.category}</span>
+            <span class="category-badge" style="--cat:{catColor}">{gallery.category}</span>
           </div>
           {#if gallery.title_jpn}
             <p class="title-jpn">{gallery.title_jpn}</p>
@@ -152,23 +152,14 @@
         </div>
       </div>
 
-      <!-- Metadata -->
-      <div class="meta-grid">
+      <!-- Metadata: one quiet line, like the online gallery page -->
+      <div class="stats">
+        <span class="stat">{$t("detail.n_pages", { count: gallery.file_count })}</span>
         {#if langTag}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.language")}</span>
-            <span class="meta-value">{langTag}</span>
-          </div>
+          <span class="stat lang">{langTag}</span>
         {/if}
-        <div class="meta-item">
-          <span class="meta-label">{$t("detail.page_count")}</span>
-          <span class="meta-value">{gallery.file_count}</span>
-        </div>
         {#if date}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.uploaded")}</span>
-            <span class="meta-value">{date}</span>
-          </div>
+          <span class="stat">{date}</span>
         {/if}
       </div>
 
@@ -392,14 +383,22 @@
   }
 
   .category-badge {
-    font-size: 0.6rem;
-    font-weight: 700;
-    color: #fff;
-    padding: 3px 10px;
-    border-radius: 20px;
-    text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
     white-space: nowrap;
     flex-shrink: 0;
+  }
+  .category-badge::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--cat);
   }
 
   .title-jpn {
@@ -414,30 +413,17 @@
     color: var(--text-secondary);
   }
 
-  .meta-grid {
+  .stats {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
+    align-items: center;
+    gap: 4px 14px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
   }
-
-  .meta-item {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-
-  .meta-label {
-    font-size: 0.7rem;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .meta-value {
-    font-size: 0.82rem;
-    color: var(--text-primary);
-    font-weight: 500;
-  }
+  .stat { white-space: nowrap; }
+  .stat.lang { text-transform: capitalize; }
 
   .actions {
     display: flex;
@@ -486,11 +472,9 @@
   .tags-section h3,
   .pages-section h3 {
     margin: 0 0 0.6rem;
-    font-size: 0.75rem;
+    font-size: 14px;
     font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    color: var(--text-primary);
   }
 
   .tag-groups {
@@ -520,11 +504,14 @@
   }
 
   .tag-chip {
-    font-size: 0.72rem;
-    background: var(--bg-tertiary);
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+    background: transparent;
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    padding: 2px 7px;
+    border-radius: 5px;
     color: var(--text-secondary);
     white-space: nowrap;
   }
