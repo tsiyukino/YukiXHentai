@@ -44,6 +44,15 @@ An IPA is just a zip with `Payload/<App>.app` inside.
 
 ## Problems encountered (and fixes)
 
+### Link fails on Xcode 26: undefined `__swift_FORCE_LOAD_$_swiftCompatibility56`
+**Cause:** `LIBRARY_SEARCH_PATHS` used `$(TOOLCHAIN_DIR)`, which resolves to the Metal
+toolchain when it is installed (GitHub's macOS images have it), so the Swift compatibility
+libraries are not found (tauri-apps/tauri#14864).
+**Fix:** In `project.yml` and `project.pbxproj`, use
+`$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain` instead of `$(TOOLCHAIN_DIR)`
+(same change as tauri-apps/tauri#14921). The release workflow also build-checks iOS on
+PRs that touch `src-tauri/gen/apple/`.
+
 ### `npm install` fails: EBADPLATFORM for rollup-win32-x64-msvc
 **Cause:** package-lock.json had Windows-only rollup packages without `"optional": true`.
 **Fix:** Mark them optional in package-lock.json. Also use `npm install --force` in CI to
