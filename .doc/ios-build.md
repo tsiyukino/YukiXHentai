@@ -9,6 +9,13 @@ File: `codemagic.yaml` (repo root)
 Artifact: `output/YukiXHentai.ipa`
 Notification: tsiyukino@gmail.com on success/failure
 
+## GitHub Actions release (desktop + iOS)
+`.github/workflows/release.yml` builds Windows, macOS (universal) and Linux installers with
+`tauri-action`, plus the same unsigned IPA as Codemagic, and attaches everything to a
+**draft** GitHub release named after the version in `tauri.conf.json`.
+Start it by pushing a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`) or with
+"Run workflow" in the Actions tab. Review the draft, then publish it.
+
 ## Install flow
 1. Push to master → Codemagic auto-triggers
 2. Download `.ipa` from Artifacts (~25 min build)
