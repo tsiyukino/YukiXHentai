@@ -32,7 +32,7 @@ Two separate conventions apply at the IPC boundary. Confusing them produces `und
 - **Used by:** `src-tauri/src/commands/`
 
 ## Tauri managed state
-- **Rule:** Shared state (ConfigState, DbState, RateLimiter, ThumbCache) is registered via `tauri::Builder::manage()` and accessed in commands via `State<'_, T>`.
+- **Rule:** Shared state (ConfigState, DbState, RateLimiter, ThumbCache, Arc<SharedClient>, SpriteCache) is registered via `tauri::Builder::manage()` and accessed in commands via `State<'_, T>`.
 - **Used by:** `lib.rs`, all commands
 - **Notes:** Each state type uses `Mutex` (std or tokio) for thread safety.
 

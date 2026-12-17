@@ -30,6 +30,7 @@ impl DbState {
             .map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")
             .map_err(|e| e.to_string())?;
+        apply_performance_pragmas(&conn)?;
 
         let state = Self {
             conn: Mutex::new(conn),
@@ -198,115 +199,160 @@ impl DbState {
 
     /// Upsert a gallery and its tags with a specific metadata source.
     /// `metadata_source` should be "browse" or "api".
+    ///
+    /// All statements run in ONE transaction. Previously each statement (gallery
+    /// row, tag delete, one insert per tag, FTS delete + insert) was its own
+    /// implicit transaction with its own fsync — ~20 disk syncs per gallery,
+    /// ~500 per listing page.
     pub fn upsert_gallery_with_source(&self, gallery: &Gallery, metadata_source: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        upsert_gallery_on(&tx, gallery, metadata_source)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
 
-        conn.execute(
-            "INSERT INTO galleries (gid, token, title, title_jpn, category, thumb_url, thumb_path, uploader, posted, rating, file_count, file_size, metadata_source, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-             ON CONFLICT(gid) DO UPDATE SET
-                token=excluded.token, title=excluded.title, title_jpn=excluded.title_jpn,
-                category=excluded.category, thumb_url=excluded.thumb_url,
-                thumb_path=COALESCE(excluded.thumb_path, galleries.thumb_path),
-                uploader=COALESCE(excluded.uploader, galleries.uploader),
-                posted=excluded.posted, rating=excluded.rating,
-                file_count=excluded.file_count,
-                file_size=COALESCE(excluded.file_size, galleries.file_size),
-                metadata_source=excluded.metadata_source,
-                updated_at=excluded.updated_at",
-            params![
-                gallery.gid,
-                gallery.token,
-                gallery.title,
-                gallery.title_jpn,
-                gallery.category,
-                gallery.thumb_url,
-                gallery.thumb_path,
-                gallery.uploader,
-                gallery.posted,
-                gallery.rating,
-                gallery.file_count,
-                gallery.file_size,
-                metadata_source,
-                now,
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-
-        // Replace tags: delete old, insert new.
-        conn.execute("DELETE FROM gallery_tags WHERE gid = ?1", params![gallery.gid])
-            .map_err(|e| e.to_string())?;
-
-        let mut stmt = conn
-            .prepare("INSERT INTO gallery_tags (gid, namespace, name) VALUES (?1, ?2, ?3)")
-            .map_err(|e| e.to_string())?;
-        for tag in &gallery.tags {
-            stmt.execute(params![gallery.gid, tag.namespace, tag.name])
-                .map_err(|e| e.to_string())?;
+    /// Upsert a whole listing page (browse source) in a single transaction.
+    /// Same per-gallery semantics as `upsert_gallery_browse`.
+    pub fn upsert_galleries_browse(&self, galleries: &[Gallery]) -> Result<(), String> {
+        if galleries.is_empty() {
+            return Ok(());
         }
-        drop(stmt);
-
-        // Update FTS index.
-        let tags_str: String = gallery
-            .tags
-            .iter()
-            .map(|t| format!("{}:{}", t.namespace, t.name))
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        // Delete old FTS entry (if any), then insert new one.
-        conn.execute(
-            "DELETE FROM galleries_fts WHERE rowid = ?1",
-            params![gallery.gid],
-        )
-        .map_err(|e| e.to_string())?;
-
-        conn.execute(
-            "INSERT INTO galleries_fts(rowid, title, title_jpn, tags) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                gallery.gid,
-                gallery.title,
-                gallery.title_jpn.as_deref().unwrap_or(""),
-                tags_str,
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-
-        Ok(())
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for gallery in galleries {
+            upsert_gallery_browse_on(&tx, gallery)?;
+        }
+        tx.commit().map_err(|e| e.to_string())
     }
 
     /// Upsert a gallery from browse results.
     /// Only overwrites metadata if the existing source is NOT 'api' (richer data preserved).
     pub fn upsert_gallery_browse(&self, gallery: &Gallery) -> Result<(), String> {
-        // Check if we already have API-enriched data for this gallery.
-        let existing_source = {
-            let conn = self.conn.lock().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT metadata_source FROM galleries WHERE gid = ?1",
-                params![gallery.gid],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-        };
-
-        if existing_source.as_deref() == Some("api") {
-            // Already enriched — only update thumb_url/thumb_path (browse may have fresher thumbnails).
-            let conn = self.conn.lock().map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE galleries SET thumb_url = ?1, thumb_path = COALESCE(?2, galleries.thumb_path) WHERE gid = ?3",
-                params![gallery.thumb_url, gallery.thumb_path, gallery.gid],
-            )
-            .map_err(|e| e.to_string())?;
-            return Ok(());
-        }
-
-        self.upsert_gallery_with_source(gallery, "browse")
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        upsert_gallery_browse_on(&tx, gallery)?;
+        tx.commit().map_err(|e| e.to_string())
     }
+}
+
+/// Connection-level tuning shared by both databases.
+/// WAL + synchronous=NORMAL is the standard SQLite recommendation: still
+/// crash-safe for the database file, but commits no longer fsync every time.
+pub(crate) fn apply_performance_pragmas(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "PRAGMA synchronous=NORMAL;
+         PRAGMA temp_store=MEMORY;
+         PRAGMA cache_size=-16000;",
+    )
+    .map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Browse upsert on an existing connection/transaction.
+fn upsert_gallery_browse_on(conn: &Connection, gallery: &Gallery) -> Result<(), String> {
+    // Check if we already have API-enriched data for this gallery.
+    let existing_source: Option<String> = conn
+        .prepare_cached("SELECT metadata_source FROM galleries WHERE gid = ?1")
+        .and_then(|mut stmt| stmt.query_row(params![gallery.gid], |row| row.get::<_, String>(0)).optional())
+        .map_err(|e| e.to_string())?;
+
+    if existing_source.as_deref() == Some("api") {
+        // Already enriched — only update thumb_url/thumb_path (browse may have fresher thumbnails).
+        conn.prepare_cached(
+            "UPDATE galleries SET thumb_url = ?1, thumb_path = COALESCE(?2, galleries.thumb_path) WHERE gid = ?3",
+        )
+        .and_then(|mut stmt| stmt.execute(params![gallery.thumb_url, gallery.thumb_path, gallery.gid]))
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    upsert_gallery_on(conn, gallery, "browse")
+}
+
+/// Gallery + tags + FTS upsert on an existing connection/transaction.
+fn upsert_gallery_on(conn: &Connection, gallery: &Gallery, metadata_source: &str) -> Result<(), String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+
+    conn.execute(
+        "INSERT INTO galleries (gid, token, title, title_jpn, category, thumb_url, thumb_path, uploader, posted, rating, file_count, file_size, metadata_source, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+         ON CONFLICT(gid) DO UPDATE SET
+            token=excluded.token, title=excluded.title, title_jpn=excluded.title_jpn,
+            category=excluded.category, thumb_url=excluded.thumb_url,
+            thumb_path=COALESCE(excluded.thumb_path, galleries.thumb_path),
+            uploader=COALESCE(excluded.uploader, galleries.uploader),
+            posted=excluded.posted, rating=excluded.rating,
+            file_count=excluded.file_count,
+            file_size=COALESCE(excluded.file_size, galleries.file_size),
+            metadata_source=excluded.metadata_source,
+            updated_at=excluded.updated_at",
+        params![
+            gallery.gid,
+            gallery.token,
+            gallery.title,
+            gallery.title_jpn,
+            gallery.category,
+            gallery.thumb_url,
+            gallery.thumb_path,
+            gallery.uploader,
+            gallery.posted,
+            gallery.rating,
+            gallery.file_count,
+            gallery.file_size,
+            metadata_source,
+            now,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Replace tags: delete old, insert new.
+    conn.execute("DELETE FROM gallery_tags WHERE gid = ?1", params![gallery.gid])
+        .map_err(|e| e.to_string())?;
+
+    let mut stmt = conn
+        .prepare_cached("INSERT INTO gallery_tags (gid, namespace, name) VALUES (?1, ?2, ?3)")
+        .map_err(|e| e.to_string())?;
+    for tag in &gallery.tags {
+        stmt.execute(params![gallery.gid, tag.namespace, tag.name])
+            .map_err(|e| e.to_string())?;
+    }
+    drop(stmt);
+
+    // Update FTS index.
+    let tags_str: String = gallery
+        .tags
+        .iter()
+        .map(|t| format!("{}:{}", t.namespace, t.name))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    // Delete old FTS entry (if any), then insert new one.
+    conn.execute(
+        "DELETE FROM galleries_fts WHERE rowid = ?1",
+        params![gallery.gid],
+    )
+    .map_err(|e| e.to_string())?;
+
+    conn.execute(
+        "INSERT INTO galleries_fts(rowid, title, title_jpn, tags) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            gallery.gid,
+            gallery.title,
+            gallery.title_jpn.as_deref().unwrap_or(""),
+            tags_str,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+impl DbState {
 
     /// Upsert a gallery and its tags. Replaces existing data for the same gid.
     /// Legacy method — uses "api" source for backward compatibility with fetch_gallery_metadata.
@@ -456,27 +502,36 @@ impl DbState {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
 
-        // Load tags.
-        let mut tag_stmt = conn
-            .prepare("SELECT namespace, name FROM gallery_tags WHERE gid = ?1")
+        // Load all tags in one query (was one query per gallery).
+        let tag_sql = format!(
+            "SELECT gid, namespace, name FROM gallery_tags WHERE gid IN ({}) ORDER BY rowid",
+            placeholders.join(", ")
+        );
+        let mut tag_stmt = conn.prepare(&tag_sql).map_err(|e| e.to_string())?;
+        let mut tags_by_gid: std::collections::HashMap<i64, Vec<Tag>> = std::collections::HashMap::new();
+        let tag_rows = tag_stmt
+            .query_map(rusqlite::params_from_iter(&refs), |row| {
+                Ok((row.get::<_, i64>(0)?, Tag { namespace: row.get(1)?, name: row.get(2)? }))
+            })
             .map_err(|e| e.to_string())?;
-        let mut galleries = rows;
-        for gallery in &mut galleries {
-            let tags: Vec<Tag> = tag_stmt
-                .query_map(params![gallery.gid], |row| {
-                    Ok(Tag { namespace: row.get(0)?, name: row.get(1)? })
-                })
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            gallery.tags = tags;
+        for r in tag_rows {
+            let (gid, tag) = r.map_err(|e| e.to_string())?;
+            tags_by_gid.entry(gid).or_default().push(tag);
         }
+
+        let mut by_gid: std::collections::HashMap<i64, Gallery> = rows
+            .into_iter()
+            .map(|mut g| {
+                g.tags = tags_by_gid.remove(&g.gid).unwrap_or_default();
+                (g.gid, g)
+            })
+            .collect();
 
         // Re-order to match input gid order.
         let mut ordered = Vec::with_capacity(gids.len());
         for &gid in gids {
-            if let Some(g) = galleries.iter().find(|g| g.gid == gid) {
-                ordered.push(g.clone());
+            if let Some(g) = by_gid.remove(&gid) {
+                ordered.push(g);
             }
         }
         Ok(ordered)
@@ -1290,11 +1345,23 @@ impl DbState {
             running_total -= size;
         }
 
-        // Delete evicted entries from DB.
+        // Delete evicted entries from DB, and forget their cached path in
+        // gallery_pages so the reader re-downloads instead of showing a broken image.
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         for (key, _) in &evicted {
-            conn.execute("DELETE FROM read_cache_index WHERE cache_key = ?1", params![key])
+            tx.execute("DELETE FROM read_cache_index WHERE cache_key = ?1", params![key])
                 .map_err(|e| e.to_string())?;
+            if let Some((gid_str, pidx_str)) = key.split_once('_') {
+                if let (Ok(gid), Ok(pidx)) = (gid_str.parse::<i64>(), pidx_str.parse::<i32>()) {
+                    tx.execute(
+                        "UPDATE gallery_pages SET image_path = NULL WHERE gid = ?1 AND page_index = ?2",
+                        params![gid, pidx],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
         }
+        tx.commit().map_err(|e| e.to_string())?;
 
         Ok(evicted)
     }
@@ -1953,3 +2020,79 @@ ALTER TABLE galleries ADD COLUMN origin TEXT;
 ALTER TABLE galleries ADD COLUMN remote_gid INTEGER;
 CREATE INDEX idx_galleries_origin ON galleries(origin);
 ";
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    fn gallery(gid: i64, tags: &[(&str, &str)]) -> Gallery {
+        Gallery {
+            gid,
+            token: format!("t{}", gid),
+            title: format!("Gallery {}", gid),
+            title_jpn: None,
+            category: "Manga".into(),
+            thumb_url: format!("https://example.invalid/{}.jpg", gid),
+            thumb_path: None,
+            uploader: Some("u".into()),
+            posted: 1_700_000_000 + gid,
+            rating: 4.5,
+            file_count: 10,
+            file_size: None,
+            tags: tags.iter().map(|(n, v)| Tag { namespace: n.to_string(), name: v.to_string() }).collect(),
+            is_local: None,
+            description: None,
+            origin: None,
+            remote_gid: None,
+        }
+    }
+
+    fn temp_db() -> (DbState, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("yx-db-test-{}-{}", std::process::id(), rand_suffix()));
+        (DbState::open(dir.clone()).expect("open db"), dir)
+    }
+
+    fn rand_suffix() -> u128 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    }
+
+    #[test]
+    fn batch_upsert_and_ordered_read_back_with_tags() {
+        let (db, dir) = temp_db();
+        let page = vec![
+            gallery(3, &[("artist", "a"), ("language", "english")]),
+            gallery(1, &[("female", "x")]),
+            gallery(2, &[]),
+        ];
+        db.upsert_galleries_browse(&page).unwrap();
+        // Upserting again must replace tags, not duplicate them.
+        db.upsert_galleries_browse(&page).unwrap();
+
+        let got = db.get_galleries_by_gids(&[2, 3, 1, 99]).unwrap();
+        assert_eq!(got.iter().map(|g| g.gid).collect::<Vec<_>>(), vec![2, 3, 1]);
+        assert_eq!(got[0].tags.len(), 0);
+        assert_eq!(got[1].tags.len(), 2);
+        assert_eq!(got[1].tags[0].namespace, "artist");
+        assert_eq!(got[2].tags[0].name, "x");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn browse_upsert_keeps_api_metadata() {
+        let (db, dir) = temp_db();
+        let mut api = gallery(7, &[("parody", "p")]);
+        api.title = "API title".into();
+        db.upsert_gallery(&api).unwrap();
+
+        let mut browse = gallery(7, &[]);
+        browse.title = "Browse title".into();
+        browse.thumb_url = "https://example.invalid/new.jpg".into();
+        db.upsert_galleries_browse(&[browse]).unwrap();
+
+        let g = db.get_galleries_by_gids(&[7]).unwrap().remove(0);
+        assert_eq!(g.title, "API title");
+        assert_eq!(g.tags.len(), 1);
+        assert_eq!(g.thumb_url, "https://example.invalid/new.jpg");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
