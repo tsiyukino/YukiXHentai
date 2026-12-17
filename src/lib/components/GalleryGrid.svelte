@@ -9,6 +9,7 @@
 
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
+  import { createThumbRequester } from "$lib/utils/thumbRequests";
   import { get } from "svelte/store";
   import { t } from "$lib/i18n";
   import { syncNextPage, resetSyncCursor, searchGalleries, getGalleries, onThumbnailsReadyBatched, applyThumbPaths, startEnrichment, onGalleryEnriched, downloadThumbnailsForGids } from "$lib/api/galleries";
@@ -207,7 +208,7 @@
     savedIsOffline = isOffline;
     for (const unlisten of unlisteners) unlisten();
     if (filterDebounceTimer) clearTimeout(filterDebounceTimer);
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
+    thumbs.dispose();
   });
 
 
@@ -568,60 +569,18 @@
   // ── Viewport-driven thumbnail downloading ───────────────────────────────
   // Only download thumbnails for galleries visible in the virtual scroll viewport.
   // Debounced to avoid spamming IPC during fast scrolling.
-  let thumbDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingThumbGids = new Set<number>();
-  let requestedThumbGids = new Set<number>();
-
-  // How long to wait before allowing a retry for a gid whose backend download
-  // never produced a thumbnail-ready event (timeout / transient failure).
-  const THUMB_RETRY_AFTER_MS = 20_000;
+  const thumbs = createThumbRequester({
+    hasThumb: (gid) => !!get(galleries).find((g) => g.gid === gid)?.thumb_path,
+    onRetryWindow: () => { recheckTrigger++; },
+  });
 
   function handleVisibleRangeChanged(startIdx: number, endIdx: number) {
-    // Collect gids of visible galleries that need thumbnails.
     const source = $sortActive
       ? $sortedGalleries
       : (!$searchActive && (debouncedFilter.trim() || isHomeFilterActive($homeFilter))
         ? filteredGalleries
         : $galleries);
-    const newGids: number[] = [];
-    for (let i = startIdx; i < endIdx && i < source.length; i++) {
-      const g = source[i];
-      if (!g.thumb_path && g.thumb_url && !requestedThumbGids.has(g.gid)) {
-        newGids.push(g.gid);
-        pendingThumbGids.add(g.gid);
-      }
-    }
-
-    if (newGids.length === 0) return;
-
-    // Debounce: wait 150ms after last scroll before firing the IPC call.
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
-    thumbDebounceTimer = setTimeout(() => {
-      const gids = [...pendingThumbGids];
-      pendingThumbGids.clear();
-      if (gids.length === 0) return;
-      // Mark as requested so we don't re-request on subsequent scrolls.
-      for (const gid of gids) requestedThumbGids.add(gid);
-      downloadThumbnailsForGids(gids).catch((err) => {
-        console.error("[GalleryGrid] thumbnail download error:", err);
-        // On IPC error, allow immediate retry.
-        for (const gid of gids) requestedThumbGids.delete(gid);
-      });
-      // Schedule a retry window: after THUMB_RETRY_AFTER_MS, remove any gids
-      // from requestedThumbGids that still have no thumb_path (backend timed
-      // out or failed silently). The next scroll event will re-request them.
-      setTimeout(() => {
-        const allGalleries = get(galleries);
-        const galleryMap = new Map(allGalleries.map(g => [g.gid, g]));
-        for (const gid of gids) {
-          const g = galleryMap.get(gid);
-          if (!g || !g.thumb_path) {
-            requestedThumbGids.delete(gid);
-          }
-        }
-        recheckTrigger++;
-      }, THUMB_RETRY_AFTER_MS);
-    }, 150);
+    thumbs.requestRange(source, startIdx, endIdx);
   }
 
   function toggleViewMode() {
@@ -668,7 +627,7 @@
 </div>
 
 <div class="gallery-grid-wrapper">
-  <div class="toolbar">
+  <div class="toolbar" class:compact={$deviceClass === "phone"}>
     <div class="toolbar-left">
       {#if !$searchActive && (debouncedFilter.trim() || isHomeFilterActive($homeFilter))}
         <span class="count">{$t("gallery.hiding_count", { hidden: $galleries.length - filteredGalleries.length, total: $galleries.length })}</span>
@@ -723,7 +682,7 @@
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
           <path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
         </svg>
-        {$t("filters.title")}
+        <span class="tool-label">{$t("filters.title")}</span>
       </button>
     </div>
   </div>
@@ -895,6 +854,18 @@
     background: var(--bg-primary);
   }
 
+  .toolbar.compact {
+    padding: 0.6rem 0.75rem;
+    gap: 0.5rem;
+  }
+  .toolbar.compact .toolbar-left { flex-shrink: 0; }
+  .toolbar.compact .toolbar-right { flex: 1; min-width: 0; justify-content: flex-end; }
+  .toolbar.compact .quick-filter-wrap { flex: 1; min-width: 0; }
+  .toolbar.compact .quick-filter-input { width: 100%; min-width: 0; }
+  .toolbar.compact .tool-btn { padding: 0.45rem 0.55rem; }
+  .toolbar.compact .tool-label { display: none; }
+  .toolbar.compact .count { white-space: nowrap; font-size: 0.72rem; }
+
   .toolbar-left {
     display: flex;
     align-items: center;
@@ -949,11 +920,6 @@
 
   .tool-btn.icon-only {
     padding: 0.45rem 0.6rem;
-  }
-
-  .tool-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .tool-btn.active {
@@ -1016,10 +982,6 @@
     justify-content: center;
     border-radius: 2px;
     transition: color 0.15s;
-  }
-
-  .quick-filter-clear:hover {
-    color: var(--text-primary);
   }
 
   .offline-banner {
@@ -1090,11 +1052,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .sort-progress-cancel:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   /* ── Sort banner ────────────────────────────────────────────── */
 
   .sort-banner {
@@ -1123,11 +1080,6 @@
     padding: 0.2rem 0.6rem;
     cursor: pointer;
     transition: background 0.1s;
-  }
-
-  .sort-banner-clear:hover {
-    background: var(--accent);
-    color: #fff;
   }
 
   .filter-overlay {
@@ -1208,10 +1160,6 @@
     align-items: center;
     justify-content: center;
     transition: color 0.15s;
-  }
-
-  .close-btn:hover {
-    color: var(--text-primary);
   }
 
   .empty {
@@ -1370,5 +1318,28 @@
 
   .loading-text {
     font-weight: 500;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .tool-btn:not(.active):hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .quick-filter-clear:hover {
+      color: var(--text-primary);
+    }
+    .sort-progress-cancel:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-banner-clear:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+    .close-btn:hover {
+      color: var(--text-primary);
+    }
   }
 </style>

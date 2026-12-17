@@ -25,6 +25,8 @@
   import LocalPage from "$lib/components/LocalPage.svelte";
   import LocalGalleryDetail from "$lib/components/LocalGalleryDetail.svelte";
   import LocalGalleryReader from "$lib/components/LocalGalleryReader.svelte";
+  import Toaster from "$lib/components/Toaster.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
 
   let ready = $state(false);
 
@@ -73,12 +75,17 @@
   {:else if !$isLoggedIn}
     <LoginForm />
   {:else}
-    <!-- Phone layout: top bar + content + bottom tab bar -->
-    {#if $deviceClass === "phone"}
-      <MobileTopBar />
-      <!-- Sidebar renders as overlay drawer; it's always in the DOM but off-screen -->
+    <!-- One app tree for every device class. Phone only adds the top bar and
+         bottom tab bar around the same <main>, so crossing the phone breakpoint
+         (rotating a tablet, resizing the window) no longer unmounts the open
+         page and loses its scroll position and state. -->
+    <div class="app-body" class:phone-body={$deviceClass === "phone"}>
+      {#if $deviceClass === "phone"}
+        <MobileTopBar />
+      {/if}
+      <!-- On phone the sidebar renders as an off-screen overlay drawer. -->
       <Sidebar />
-      <main class="phone-main">
+      <main>
         <div class="page-content" class:hidden={$detailExpanded && !!$detailGallery}>
           {#if $currentPage === "home"}
             <GalleryGrid />
@@ -100,35 +107,10 @@
         </div>
         <GalleryDetail fullPage={$detailExpanded && !!$detailGallery} />
       </main>
-      <BottomTabBar />
-    {:else}
-      <!-- Desktop/Tablet layout: sidebar + main -->
-      <div class="app-body">
-        <Sidebar />
-        <main>
-          <div class="page-content" class:hidden={$detailExpanded && !!$detailGallery}>
-            {#if $currentPage === "home"}
-              <GalleryGrid />
-            {:else if $currentPage === "search"}
-              <SearchPage />
-            {:else if $currentPage === "popular"}
-              <PlaceholderPage titleKey="popular_page.title" messageKey="popular_page.coming_soon" icon="popular" />
-            {:else if $currentPage === "favorites"}
-              <FavoritesPage />
-            {:else if $currentPage === "watched"}
-              <PlaceholderPage titleKey="watched_page.title" messageKey="watched_page.coming_soon" icon="watched" />
-            {:else if $currentPage === "history"}
-              <HistoryPage />
-            {:else if $currentPage === "downloads"}
-              <LocalPage />
-            {:else if $currentPage === "settings"}
-              <SettingsPage />
-            {/if}
-          </div>
-          <GalleryDetail fullPage={$detailExpanded && !!$detailGallery} />
-        </main>
-      </div>
-    {/if}
+      {#if $deviceClass === "phone"}
+        <BottomTabBar />
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -138,6 +120,9 @@
 <!-- Local library detail and reader overlays (fully offline, independent of online flow) -->
 <LocalGalleryDetail />
 <LocalGalleryReader />
+
+<ConfirmDialog />
+<Toaster />
 
 <style>
   :root,
@@ -241,6 +226,35 @@
     -webkit-user-drag: none;
   }
 
+  /* utils/fadeIn: images fade in once decoded instead of popping in. */
+  :global(img.fade-in) {
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+  :global(img.fade-in.loaded) {
+    opacity: 1;
+  }
+
+  /* Keyboard focus is visible everywhere; mouse clicks don't leave rings. */
+  :global(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  :global(:focus:not(:focus-visible)) {
+    outline: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global(*),
+    :global(*::before),
+    :global(*::after) {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
   :global(::-webkit-scrollbar) {
     width: 6px;
   }
@@ -319,14 +333,9 @@
     background: var(--bg-secondary);
   }
 
-  /* Phone: main fills between top bar and bottom tab bar */
-  .phone-main {
-    flex: 1;
-    overflow: hidden;
-    display: flex;
+  /* Phone: top bar, main and bottom tab bar stack vertically. */
+  .app-body.phone-body {
     flex-direction: column;
-    min-width: 0;
-    background: var(--bg-secondary);
   }
 
   .page-content {

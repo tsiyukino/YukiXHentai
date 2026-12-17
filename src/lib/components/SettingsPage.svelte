@@ -9,7 +9,9 @@
   import { onDestroy } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { login, openLoginWindow, logout } from "$lib/api/auth";
-  import { getDetailPreviewSize, setDetailPreviewSize, getCacheDir, setCacheDir, clearImageCache, setTheme } from "$lib/api/reader";
+  import { getDetailPreviewSize, setDetailPreviewSize, getCacheDir, setCacheDir, clearImageCache, setTheme, relaunchApp } from "$lib/api/reader";
+  import { toast } from "$lib/stores/toast";
+  import { confirmDialog } from "$lib/stores/dialog";
   import { getReadCacheStats, setReadCacheMaxMb, clearReadCache, getLibraryDir, setLibraryDir, getHistoryRetentionDays, setHistoryRetentionDays, type ReadCacheStats } from "$lib/api/library";
 
   // Account — webview login (default) + manual cookie toggle
@@ -154,7 +156,7 @@
   }
 
   async function handleClearCache() {
-    if (!confirm($t("settings.clear_cache_confirm"))) return;
+    if (!(await confirmDialog({ title: $t("settings.clear_cache"), message: $t("settings.clear_cache_confirm"), confirmLabel: $t("settings.clear_cache"), danger: true }))) return;
     clearingCache = true;
     cacheMessage = "";
     try {
@@ -169,11 +171,20 @@
     }
   }
 
+  /** Folder settings are read at startup: offer to restart right away. */
+  function promptRestart() {
+    toast($t("settings.restart_to_apply"), {
+      duration: 0,
+      action: { label: $t("settings.restart_now"), run: () => { relaunchApp().catch(() => {}); } },
+    });
+  }
+
   async function handleResetCacheDir() {
     cacheDirLoading = true;
     try {
       await setCacheDir("");
       cacheDir = await getCacheDir();
+      promptRestart();
     } catch (err) {
       cacheMessage = `Error: ${err}`;
     } finally {
@@ -185,6 +196,7 @@
     cacheDirLoading = true;
     try {
       await setCacheDir(cacheDir);
+      promptRestart();
     } catch (err) {
       cacheMessage = `Error: ${err}`;
     } finally {
@@ -487,7 +499,7 @@
               downloadDirMessage = "";
               try {
                 await setLibraryDir(downloadDir);
-                downloadDirMessage = $t("common.confirm");
+                promptRestart();
               } catch (err) {
                 downloadDirMessage = `Error: ${err}`;
               } finally {
@@ -499,6 +511,7 @@
               try {
                 await setLibraryDir("");
                 downloadDir = await getLibraryDir();
+                promptRestart();
               } catch (err) {
                 downloadDirMessage = `Error: ${err}`;
               } finally {
@@ -565,11 +578,6 @@
     transition: all 0.15s;
   }
 
-  .settings-nav-item:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .settings-nav-item.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -624,10 +632,6 @@
     text-underline-offset: 2px;
     transition: color 0.15s;
     text-align: left;
-  }
-
-  .btn-switch:hover:not(:disabled) {
-    color: var(--text-secondary);
   }
 
   .btn-switch:disabled {
@@ -699,10 +703,6 @@
     align-self: flex-start;
   }
 
-  .btn-primary:hover:not(:disabled) {
-    background: var(--accent-hover);
-  }
-
   .btn-primary:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -719,10 +719,6 @@
     transition: all 0.15s;
   }
 
-  .btn-outline:hover:not(:disabled) {
-    background: var(--bg-hover);
-  }
-
   .btn-outline:disabled {
     opacity: 0.35;
     cursor: not-allowed;
@@ -737,10 +733,6 @@
     font-size: 0.75rem;
     cursor: pointer;
     transition: all 0.15s;
-  }
-
-  .btn-danger:hover:not(:disabled) {
-    background: var(--danger-bg);
   }
 
   .btn-danger:disabled {
@@ -770,10 +762,6 @@
     border-right: none;
   }
 
-  .btn-group button:hover:not(:disabled) {
-    background: var(--bg-hover);
-  }
-
   .btn-group button.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -796,11 +784,6 @@
     cursor: pointer;
     transition: all 0.15s;
     align-self: flex-start;
-  }
-
-  .btn-auto:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .slider-row {
@@ -948,5 +931,33 @@
   .cache-usage-label {
     font-size: 0.7rem;
     color: var(--text-muted);
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .settings-nav-item:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .btn-switch:hover:not(:disabled) {
+      color: var(--text-secondary);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    .btn-outline:hover:not(:disabled) {
+      background: var(--bg-hover);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-bg);
+    }
+    .btn-group button:hover:not(:disabled) {
+      background: var(--bg-hover);
+    }
+    .btn-auto:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 </style>

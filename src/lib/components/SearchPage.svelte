@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
+  import { createThumbRequester } from "$lib/utils/thumbRequests";
   import { get } from "svelte/store";
   import { t } from "$lib/i18n";
   import {
@@ -442,35 +443,16 @@
   }
 
   // ── Viewport-driven thumbnail downloading ────────────────────────────
-  let thumbDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingThumbGids = new Set<number>();
-  let requestedThumbGids = new Set<number>();
+  const thumbs = createThumbRequester({
+    hasThumb: (gid) => !!get(searchResults).find((g) => g.gid === gid)?.thumb_path,
+    onRetryWindow: () => { recheckTrigger++; },
+  });
 
   function handleVisibleRangeChanged(startIdx: number, endIdx: number) {
     const source = $searchSortActive
       ? $searchSortedGalleries
       : (debouncedHideFilter.trim() ? filteredResults : $searchResults);
-    const newGids: number[] = [];
-    for (let i = startIdx; i < endIdx && i < source.length; i++) {
-      const g = source[i];
-      if (!g.thumb_path && g.thumb_url && !requestedThumbGids.has(g.gid)) {
-        newGids.push(g.gid);
-        pendingThumbGids.add(g.gid);
-      }
-    }
-    if (newGids.length === 0) return;
-
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
-    thumbDebounceTimer = setTimeout(() => {
-      const gids = [...pendingThumbGids];
-      pendingThumbGids.clear();
-      if (gids.length === 0) return;
-      for (const gid of gids) requestedThumbGids.add(gid);
-      downloadThumbnailsForGids(gids).catch((err) => {
-        console.error("[SearchPage] thumbnail download error:", err);
-        for (const gid of gids) requestedThumbGids.delete(gid);
-      });
-    }, 150);
+    thumbs.requestRange(source, startIdx, endIdx);
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────
@@ -513,7 +495,7 @@
   onDestroy(() => {
     for (const unlisten of unlisteners) unlisten();
     if (hideFilterTimer) clearTimeout(hideFilterTimer);
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
+    thumbs.dispose();
   });
 </script>
 
@@ -1242,10 +1224,6 @@
     transition: color 0.15s;
   }
 
-  .input-clear:hover {
-    color: var(--text-primary);
-  }
-
   .search-btn {
     padding: 0.6rem 1.2rem;
     border-radius: var(--radius-sm);
@@ -1258,10 +1236,6 @@
     transition: background 0.15s;
     flex-shrink: 0;
     align-self: flex-start;
-  }
-
-  .search-btn:hover:not(:disabled) {
-    background: var(--accent-hover);
   }
 
   .search-btn:disabled {
@@ -1315,10 +1289,6 @@
     transition: color 0.15s;
   }
 
-  .history-clear:hover {
-    color: var(--red);
-  }
-
   .history-item {
     display: flex;
     align-items: center;
@@ -1332,11 +1302,6 @@
     cursor: pointer;
     text-align: left;
     transition: background 0.1s, color 0.1s;
-  }
-
-  .history-item:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   /* ── Category chips ───────────────────────────────────────── */
@@ -1359,20 +1324,11 @@
     transition: background 0.1s, color 0.1s, border-color 0.1s;
   }
 
-  .cat-chip:hover {
-    border-color: var(--accent);
-  }
-
   .cat-chip.off {
     background: transparent;
     color: var(--text-muted);
     border-color: var(--border);
     opacity: 0.45;
-  }
-
-  .cat-chip.off:hover {
-    border-color: var(--border-strong);
-    opacity: 0.7;
   }
 
   /* ── Advanced options ─────────────────────────────────────── */
@@ -1390,10 +1346,6 @@
     padding: 0;
     transition: color 0.15s;
     align-self: flex-start;
-  }
-
-  .advanced-toggle:hover {
-    color: var(--text-primary);
   }
 
   .advanced-toggle svg {
@@ -1549,10 +1501,6 @@
     transition: color 0.15s;
   }
 
-  .quick-filter-clear:hover {
-    color: var(--text-primary);
-  }
-
   .empty {
     display: flex;
     flex-direction: column;
@@ -1581,11 +1529,6 @@
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
-  }
-
-  .tool-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .grid-scroll {
@@ -1725,11 +1668,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .sort-dir-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .sort-dir-btn.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -1758,11 +1696,6 @@
     font-size: 0.72rem;
     cursor: pointer;
     transition: background 0.1s, color 0.1s, border-color 0.1s;
-  }
-
-  .sort-preset-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .sort-preset-btn.active {
@@ -1806,10 +1739,6 @@
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     margin-left: auto;
-  }
-
-  .sort-go-btn:hover:not(:disabled) {
-    background: var(--accent-subtle);
   }
 
   .sort-go-btn:disabled {
@@ -1875,11 +1804,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .sort-progress-cancel:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   /* ── Sort banner ───────────────────────────────────────────── */
 
   .sort-banner {
@@ -1908,11 +1832,6 @@
     padding: 0.2rem 0.6rem;
     cursor: pointer;
     transition: background 0.1s;
-  }
-
-  .sort-banner-clear:hover {
-    background: var(--accent);
-    color: #fff;
   }
 
   /* ── iOS filter button ────────────────────────────────────── */
@@ -2060,5 +1979,59 @@
   /* On iOS, history dropdown stays within search bar bounds */
   .ios-search-row .history-dropdown {
     right: 0;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .input-clear:hover {
+      color: var(--text-primary);
+    }
+    .search-btn:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    .history-clear:hover {
+      color: var(--red);
+    }
+    .history-item:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .cat-chip:hover {
+      border-color: var(--accent);
+    }
+    .cat-chip.off:hover {
+      border-color: var(--border-strong);
+      opacity: 0.7;
+    }
+    .advanced-toggle:hover {
+      color: var(--text-primary);
+    }
+    .quick-filter-clear:hover {
+      color: var(--text-primary);
+    }
+    .tool-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-dir-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-preset-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-go-btn:hover:not(:disabled) {
+      background: var(--accent-subtle);
+    }
+    .sort-progress-cancel:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-banner-clear:hover {
+      background: var(--accent);
+      color: #fff;
+    }
   }
 </style>

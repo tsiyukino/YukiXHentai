@@ -96,7 +96,10 @@
     "delete_local_confirm": "Remove this gallery from your local library? This will also delete the files on disk.",
     "delete_local_success": "Gallery deleted from local library.",
     "sync_local": "Sync",
-    "sync_local_no_origin": "This gallery has no origin — sync is unavailable."
+    "sync_local_no_origin": "This gallery has no origin — sync is unavailable.",
+    "pages_failed": "Couldn't load the page list.",
+    "open_page": "Open page {page}",
+    "deleted_local": "Removed from library"
   },
   "reader": {
     "page_of": "{current} / {total}",
@@ -106,7 +109,19 @@
     "failed_page": "Failed to load page {page}",
     "retry": "Retry",
     "prev": "Prev",
-    "next": "Next"
+    "next": "Next",
+    "rate_limited": "Image server is busy. Waiting a moment before the next page…",
+    "last_page": "This is the last page",
+    "ltr": "Left → Right",
+    "rtl": "Right → Left",
+    "direction_hint": "Reading direction",
+    "fit_screen": "Fit screen",
+    "fit_width": "Fit width",
+    "fit_hint": "Page fit",
+    "mode_hint": "Switch page / scroll mode",
+    "fullscreen": "Full screen",
+    "page_alt": "Page {page}",
+    "page_previews": "Page previews"
   },
   "settings": {
     "title": "Settings",
@@ -158,7 +173,9 @@
     "clear_cache_hint": "Delete all cached thumbnails and images. They will be re-downloaded as needed.",
     "clear_cache_confirm": "Are you sure? This will delete all cached images.",
     "clearing_cache": "Clearing...",
-    "cache_cleared": "Cache cleared — freed {size}"
+    "cache_cleared": "Cache cleared — freed {size}",
+    "restart_to_apply": "Folder saved. Restart the app to start using it.",
+    "restart_now": "Restart now"
   },
   "downloads_page": {
     "title": "Downloads",
@@ -169,7 +186,12 @@
   "history_page": {
     "title": "History",
     "empty": "No reading history yet.",
-    "pages_read": "{count} pages read"
+    "pages_read": "{count} pages read",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "unknown_gallery": "Gallery #{gid}",
+    "finished": "Finished",
+    "load_more": "Load more"
   },
   "favorites_page": {
     "title": "Favorites",

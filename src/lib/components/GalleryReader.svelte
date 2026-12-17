@@ -1,613 +1,152 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from "svelte";
-  import { slide } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import Slider from "./Slider.svelte";
-  import { convertFileSrc } from "@tauri-apps/api/core";
   import { t } from "$lib/i18n";
   import {
-    getGalleryImage,
-    getGalleryPagesBatch,
     updateReadProgress,
     endReadingSession,
     onImageDownloadProgress,
-    cancelImageDownloads,
-    registerDownloadSession,
-    setActiveDetailGallery,
   } from "$lib/api/reader";
-  import { enqueuePageThumb, resetPageThumbs, setThumbReadyCallback } from "$lib/stores/pageThumbs";
-  import type { GalleryPages, ReadProgress, ImageDownloadProgressEvent } from "$lib/api/reader";
-  import { readerGallery, readerPage, readerMode, readerSessionId, readerSourceGallery } from "$lib/stores/reader";
-  import { detailGallery, detailPageThumbs, detailBatchState } from "$lib/stores/detail";
-  import { get } from "svelte/store";
+  import type { ReadProgress } from "$lib/api/reader";
+  import {
+    readerGallery,
+    readerPage,
+    readerMode,
+    readerDirection,
+    readerFit,
+    readerSessionId,
+    readerSourceGallery,
+  } from "$lib/stores/reader";
+  import { detailGallery } from "$lib/stores/detail";
+  import {
+    currentGallerySession,
+    openGallerySession,
+    releaseGallerySession,
+    type GallerySession,
+  } from "$lib/stores/gallerySession.svelte";
+  import { toast } from "$lib/stores/toast";
+  import { fadeIn } from "$lib/utils/fadeIn";
 
-  let gallery = $state<GalleryPages | null>(null);
-  let currentPage = $state(0);
-  let mode = $state<"page" | "scroll">("page");
-  let sessionId = $state<number | null>(null);
-  let pagesViewed = $state(new Set<number>());
-  let showControls = $state(false);
+  // ── Session ───────────────────────────────────────────────────────────────
 
-  let loadedImages = $state<Record<number, string>>({});
-  let loadingPages = $state<Record<number, true>>({});
-  let errorPages = $state<Record<number, true>>({});
-  let downloadStatus = $state<Record<number, string>>({}); // page_index -> status text
-  let downloadProgress = $state<Record<number, number>>({}); // page_index -> 0-100 percent
+  let session = $state<GallerySession | null>(null);
+  let currentPage = $derived($readerPage);
+  let totalPages = $derived(session?.totalPages || $readerGallery?.total_pages || 0);
+  let mode = $derived($readerMode);
+  let rtl = $derived($readerDirection === "rtl");
+  let fitWidth = $derived($readerFit === "width");
 
-  let scrollContainer: HTMLDivElement | undefined = $state(undefined);
-  let stripEl: HTMLDivElement | undefined = $state(undefined);
+  let pagesViewed = new Set<number>();
+  let openGid: number | null = null;
 
-  // Thumbnail strip state
-  let thumbPaths = $state<Record<number, string>>({});
-
-  // Throttle strip thumbnail requests
-  let thumbRequestTimer: ReturnType<typeof setTimeout> | null = null;
-
-  // Per-batch in-flight promises for strip batch fetches.
-  // Allows loadImage to await an already-in-progress batch fetch rather than
-  // duplicating the IPC call.
-  let stripFetchInFlight = new Map<number, Promise<void>>();
-
-  // Track the current gallery GID to detect gallery changes and clear stale image state.
-  let activeGid = $state<number | null>(null);
-
-  // Incremented each time a gallery is opened (even the same gallery re-opened).
-  // Used as a dependency in the strip sentinel setup $effect so the effect always
-  // re-runs on every open, even when showControls and activeGid are unchanged.
-  let readerOpenCount = $state(0);
-
-  // Track whether component is still alive (not destroyed).
-  let alive = true;
-
-  let totalPages = $derived(gallery ? gallery.total_pages : 0);
-
-  // --- Batch loading state for the preview strip ---
-  // Mirrors the detail page's batch mechanism so the reader can continue fetching
-  // preview page entries (thumb_url, page_url, imgkey) for not-yet-loaded batches.
-  let batchObservers: IntersectionObserver[] = [];
-  // Local cache of which detail pages we are currently fetching (avoids double-fetch).
-  let fetchingBatches = new Set<number>();
-
-  const unsubs: (() => void)[] = [];
-  onMount(async () => {
-    unsubs.push(readerGallery.subscribe((g) => { gallery = g; }));
-    unsubs.push(readerPage.subscribe((p) => { currentPage = p; }));
-    unsubs.push(readerMode.subscribe((m) => { mode = m; }));
-    unsubs.push(readerSessionId.subscribe((s) => { sessionId = s; }));
-
-    // Listen for download progress events.
-    const unlistenProgress = await onImageDownloadProgress((event) => {
-      if (!alive || !gallery || event.gid !== gallery.gid) return;
-      if (event.status === "done") {
-        delete downloadStatus[event.page_index];
-        delete downloadProgress[event.page_index];
-        // Update loaded image if we have a path.
-        if (event.path) {
-          loadedImages[event.page_index] = convertFileSrc(event.path);
-          delete loadingPages[event.page_index];
+  // Bind to the shared gallery session when the reader opens.
+  $effect(() => {
+    const g = $readerGallery;
+    untrack(() => {
+      if (g && g.gid !== openGid) {
+        openGid = g.gid;
+        let s = currentGallerySession();
+        if (!s || s.gid !== g.gid) {
+          s = openGallerySession(
+            { gid: g.gid, token: g.token, title: g.title, file_count: g.total_pages },
+            false,
+          );
         }
-      } else if (event.status === "error") {
-        delete downloadStatus[event.page_index];
-        delete downloadProgress[event.page_index];
-      } else if (event.status === "rate_limited") {
-        downloadStatus[event.page_index] = event.error ?? "Rate limited";
-      } else if (event.status === "downloading") {
-        downloadStatus[event.page_index] = "Downloading...";
+        s.beginReading();
+        session = s;
+        pagesViewed = new Set();
+        resetZoom();
+        flashControls();
+      } else if (!g && openGid !== null) {
+        openGid = null;
+        session = null;
       }
     });
-    unsubs.push(unlistenProgress);
+  });
 
-    window.addEventListener("keydown", handleKeydown);
+  // Focus the session on the current page (debounced while scrubbing, so the
+  // pages flicked past are not all queued for download).
+  const FOCUS_DEBOUNCE_MS = 120;
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFocusAt = 0;
+  $effect(() => {
+    const s = session;
+    const page = currentPage;
+    if (!s) return;
+    untrack(() => {
+      pagesViewed.add(page);
+      s.requestThumb(page); // shown as a placeholder while the page loads
+      const run = () => {
+        focusTimer = null;
+        lastFocusAt = Date.now();
+        if (mode === "page") s.focus(page);
+      };
+      if (focusTimer) clearTimeout(focusTimer);
+      if (Date.now() - lastFocusAt > FOCUS_DEBOUNCE_MS * 2) run();
+      else focusTimer = setTimeout(run, FOCUS_DEBOUNCE_MS);
+    });
+  });
+
+  // ── Events ────────────────────────────────────────────────────────────────
+
+  let lastRateToast = 0;
+  const unsubs: (() => void)[] = [];
+  onMount(() => {
+    onImageDownloadProgress((ev) => {
+      if (!session || ev.gid !== session.gid || ev.status !== "rate_limited") return;
+      if (Date.now() - lastRateToast < 15000) return;
+      lastRateToast = Date.now();
+      toast($t("reader.rate_limited"), { kind: "info", duration: 5000 });
+    }).then((u) => unsubs.push(u));
   });
 
   onDestroy(() => {
-    alive = false;
-    if (preloadTimer) clearTimeout(preloadTimer);
+    if (focusTimer) clearTimeout(focusTimer);
     if (progressTimer) clearTimeout(progressTimer);
-    if (thumbRequestTimer) clearTimeout(thumbRequestTimer);
+    if (hideTimer) clearTimeout(hideTimer);
     unsubs.forEach((u) => u());
-    setThumbReadyCallback(null);
-    window.removeEventListener("keydown", handleKeydown);
-    // Disconnect strip batch observers.
-    for (const obs of batchObservers) obs.disconnect();
-    batchObservers = [];
-    // Cancel any in-progress image downloads for the current gallery.
-    if (activeGid !== null) {
-      tracing_log(`[GalleryReader] onDestroy: cancelling downloads for gid=${activeGid}`);
-      cancelImageDownloads(activeGid).catch(() => {});
-    }
+    session?.endReading();
   });
 
-  function tracing_log(msg: string) {
-    console.log(msg);
+  // ── Controls visibility ───────────────────────────────────────────────────
+
+  let showControls = $state(false);
+  let cursorHidden = $state(false);
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Show the bars briefly (on open) so the controls are discoverable. */
+  function flashControls() {
+    showControls = true;
+    scheduleAutoHide(2200);
   }
 
-  // Clear all image state when the gallery changes (prevents stale images from previous gallery).
-  $effect(() => {
-    const newGid = gallery ? gallery.gid : null;
-    if (newGid !== activeGid) {
-      // Cancel full-size image downloads for the previous gallery.
-      if (activeGid !== null) {
-        tracing_log(`[GalleryReader] gallery changed: cancelling downloads for gid=${activeGid}`);
-        cancelImageDownloads(activeGid).catch(() => {});
-      }
-      // Disconnect all strip batch observers.
-      for (const obs of batchObservers) obs.disconnect();
-      batchObservers = [];
-      fetchingBatches = new Set();
-      stripFetchInFlight = new Map();
-      loadedImages = {};
-      loadingPages = {};
-      errorPages = {};
-      downloadStatus = {};
-      downloadProgress = {};
-      pagesViewed = new Set();
-      thumbPaths = {};
-      activeGid = newGid;
-      // Register a new download session for the new gallery.
-      if (newGid !== null) {
-        const pageCount = gallery ? gallery.total_pages : 0;
-        tracing_log(`[GalleryReader] GALLERY_PAGES_PARSED: gid=${newGid} total_pages=${pageCount} pages_in_pages_array=${gallery ? gallery.pages.length : 0}`);
-        tracing_log(`[GalleryReader] registering download session for gid=${newGid}`);
-        registerDownloadSession(newGid).catch(() => {});
-        // Re-enable PageThumbCancellation so fetchStripBatch and getPageThumbnail work.
-        // The detail's g=null branch calls setActiveDetailGallery(null) when it closes;
-        // the reader must restore it here so strip thumb downloads aren't cancelled.
-        setActiveDetailGallery(newGid).catch(() => {});
-        // Reset the shared thumbnail service for this gallery and register our callback.
-        resetPageThumbs(newGid);
-        setThumbReadyCallback((pageIdx, rawPath) => {
-          if (activeGid === newGid && alive) {
-            thumbPaths[pageIdx] = convertFileSrc(rawPath);
-          }
-        });
-        // Increment open counter so the strip sentinel $effect always re-runs on every
-        // open, even if showControls is already true and activeGid hasn't changed.
-        readerOpenCount++;
-        // NOTE: do NOT call setupStripBatchObservers here — the strip is only rendered
-        // when showControls=true. Observers are set up by the showControls $effect below.
-      } else {
-        // Gallery closed — release the callback so stale results don't write to thumbPaths.
-        setThumbReadyCallback(null);
-      }
-    }
-  });
-
-  // Auto-scroll the preview strip to keep the current page centered.
-  $effect(() => {
-    if (!stripEl || !showControls) return;
-    const THUMB_W = 52; // px — matches .thumb-item width in CSS
-    const GAP = 4;
-    const stride = THUMB_W + GAP;
-    const target = currentPage * stride - stripEl.clientWidth / 2 + THUMB_W / 2;
-    stripEl.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
-  });
-
-  // Preload strategy: current (urgent), +1..+3 (preload), -1 (behind).
-  //
-  // Debounced: dragging the page slider or holding an arrow key changes
-  // currentPage dozens of times per second. Without the debounce every
-  // intermediate page (and its 4 neighbours) was queued for a full-size
-  // download, and the backend queue is FIFO + rate-limited, so the page the
-  // user actually stopped on waited behind all of them (often timing out).
-  const PRELOAD_DEBOUNCE_MS = 120;
-  let preloadTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastPreloadAt = 0;
-  $effect(() => {
-    if (!(gallery && mode === "page" && alive)) return;
-    const page = currentPage;
-    const run = () => {
-      preloadTimer = null;
-      lastPreloadAt = Date.now();
-      if (!alive || !gallery || mode !== "page") return;
-      // Urgent: current page.
-      loadImage(page);
-      // Preload ahead: next 3 pages.
-      for (let i = 1; i <= 3; i++) {
-        if (page + i < totalPages) loadImage(page + i);
-      }
-      // Preload behind: previous page.
-      if (page - 1 >= 0) loadImage(page - 1);
-    };
-    if (preloadTimer) clearTimeout(preloadTimer);
-    // A single, isolated page turn loads immediately; rapid changes are coalesced.
-    if (Date.now() - lastPreloadAt > PRELOAD_DEBOUNCE_MS * 2) {
-      // untrack: loadImage reads/writes per-page state that must not become
-      // dependencies of this effect (it would re-run on every download).
-      untrack(run);
-    } else {
-      preloadTimer = setTimeout(run, PRELOAD_DEBOUNCE_MS);
-    }
-  });
-
-  /** Ask the webview to decode an image ahead of time so flipping to it
-   *  doesn't show a blank frame while a large page decodes. */
-  function warmDecode(src: string) {
-    try {
-      const im = new Image();
-      im.decoding = "async";
-      im.src = src;
-      im.decode?.().catch(() => {});
-    } catch { /* best effort */ }
+  function scheduleAutoHide(ms = 2500) {
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      showControls = false;
+      cursorHidden = true;
+    }, ms);
   }
 
-  $effect(() => {
-    if (gallery) {
-      pagesViewed.add(currentPage);
-    }
-  });
-
-  async function loadImage(pageIdx: number) {
-    if (!alive || !gallery) return;
-    if (pageIdx in loadedImages || pageIdx in loadingPages) return;
-    let entry = gallery.pages[pageIdx];
-
-    // If entry is a stub (no page_url), try to get it from shared batch state.
-    if (!entry || !entry.page_url) {
-      const bs = get(detailBatchState);
-      if (bs && bs.gid === gallery.gid && bs.pageEntries[pageIdx]?.page_url) {
-        entry = bs.pageEntries[pageIdx];
-        gallery.pages[pageIdx] = entry;
-      }
-    }
-
-    // Still no page_url — the batch for this page hasn't been fetched yet.
-    // Trigger and await fetchStripBatch so we have page_url before downloading.
-    // fetchStripBatch registers itself in stripFetchInFlight, so concurrent
-    // callers (IntersectionObserver + loadImage) share the same promise.
-    if (!entry || !entry.page_url) {
-      const bs = get(detailBatchState);
-      const pagesPerBatch = bs?.pagesPerBatch ?? 20;
-      const dp = Math.floor(pageIdx / pagesPerBatch);
-      await fetchStripBatch(gallery.gid, dp);
-      if (!alive || !gallery) return;
-      // Re-read entry after batch fetch populated gallery.pages.
-      entry = gallery.pages[pageIdx];
-      if (!entry || (!entry.page_url && !entry.image_path)) return;
-    }
-
-    if (entry.image_path) {
-      const src = convertFileSrc(entry.image_path);
-      if (pageIdx !== currentPage) warmDecode(src);
-      loadedImages[pageIdx] = src;
-      return;
-    }
-
-    loadingPages[pageIdx] = true;
-    try {
-      // Pass showpage API params (imgkey + showkey) for fast URL resolution.
-      const path = await getGalleryImage(
-        gallery.gid,
-        pageIdx,
-        entry.page_url,
-        entry.imgkey,
-        gallery.showkey,
-      );
-      if (!alive) return;
-      tracing_log(`[GalleryReader] READER_IMAGE_LOAD: gid=${gallery.gid} page=${pageIdx} status=SUCCESS`);
-      const src = convertFileSrc(path);
-      if (pageIdx !== currentPage) warmDecode(src);
-      loadedImages[pageIdx] = src;
-      gallery.pages[pageIdx].image_path = path;
-      delete errorPages[pageIdx];
-    } catch (err) {
-      if (!alive) return;
-      tracing_log(`[GalleryReader] READER_IMAGE_LOAD: gid=${gallery.gid} page=${pageIdx} status=FAIL error=${err}`);
-      console.error(`Failed to load page ${pageIdx}:`, err);
-      errorPages[pageIdx] = true;
-    } finally {
-      delete loadingPages[pageIdx];
+  function onPointerActivity() {
+    if (cursorHidden) cursorHidden = false;
+    if (!showControls) {
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => { cursorHidden = true; }, 2000);
     }
   }
 
-  // Enqueue a page thumbnail via the shared pageThumbs service.
-  // Skips if already displayed or no thumb_url available yet (stub).
-  function enqueueThumb(pageIdx: number) {
-    if (!alive || !gallery) return;
-    if (pageIdx in thumbPaths) return;
-
-    // Check shared store first — no IPC needed if already cached.
-    const shared = get(detailPageThumbs);
-    if (shared && shared.gid === gallery.gid && pageIdx in shared.paths) {
-      thumbPaths[pageIdx] = convertFileSrc(shared.paths[pageIdx]);
-      return;
-    }
-
-    // Also check the batch state's page entries in case a path was downloaded there.
-    const bs = get(detailBatchState);
-    if (bs && bs.gid === gallery.gid && bs.pageEntries[pageIdx]?.page_url) {
-      // Merge entry into gallery.pages so it's available for loadImage too.
-      // Merge if the existing slot lacks page_url OR thumb_url — the DB may have stored
-      // a page entry with page_url but null thumb_url, leaving the thumb unresolvable
-      // without the richer entry from detailBatchState.
-      if (!gallery.pages[pageIdx]?.page_url || !gallery.pages[pageIdx]?.thumb_url) {
-        gallery.pages[pageIdx] = bs.pageEntries[pageIdx];
-      }
-    }
-
-    const entry = gallery.pages[pageIdx];
-    if (!entry) return; // Stub — batch observer will deliver the entry.
-
-    // For local galleries, image_path is the full-size local file — use it directly as thumb.
-    if (!entry.thumb_url && entry.image_path) {
-      thumbPaths[pageIdx] = convertFileSrc(entry.image_path);
-      return;
-    }
-
-    if (!entry.thumb_url) return; // Not yet loaded — batch observer will deliver the entry.
-
-    enqueuePageThumb(gallery.gid, pageIdx, entry.thumb_url);
+  function toggleControls() {
+    showControls = !showControls;
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    cursorHidden = false;
   }
 
-  // --- Strip batch loading (mirrors detail page IntersectionObserver mechanism) ---
+  // ── Navigation ────────────────────────────────────────────────────────────
 
-  /** Set up IntersectionObservers on the strip for each unfetched batch boundary.
-   *  Must only be called after the strip DOM has rendered (showControls=true) and
-   *  stripEl is bound, so root: stripEl is valid for correct scroll-relative intersection. */
-  function setupStripBatchObservers(gid: number) {
-    if (!alive || !gallery || !stripEl) return;
-    // Disconnect any existing observers.
-    for (const obs of batchObservers) obs.disconnect();
-    batchObservers = [];
-
-    const bs = get(detailBatchState);
-    const pagesPerBatch = bs?.pagesPerBatch ?? 20;
-    const totalDetailPages = Math.ceil(totalPages / pagesPerBatch);
-    const fetchedSet = bs?.fetchedDetailPages ?? new Set<number>();
-
-    let sentinelsFound = 0;
-    let alreadyFetched = 0;
-
-    for (let dp = 0; dp < totalDetailPages; dp++) {
-      if (fetchedSet.has(dp) || fetchingBatches.has(dp)) {
-        alreadyFetched++;
-        continue;
-      }
-
-      // Observe every thumbnail in the batch — any one becoming visible triggers the fetch.
-      // This ensures the batch loads even if the user scrolls into the middle of an
-      // unfetched range without ever passing the first thumbnail of the batch.
-      const start = dp * pagesPerBatch;
-      const end = Math.min(start + pagesPerBatch, totalPages);
-
-      const observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting && alive && activeGid === gid) {
-              tracing_log(`[GalleryReader] STRIP_SENTINEL_VISIBLE: gid=${gid} detail_page=${dp}`);
-              observer.disconnect();
-              fetchStripBatch(gid, dp);
-            }
-          }
-        },
-        // root: stripEl so intersection is checked within the strip's scroll area.
-        // rootMargin pre-loads one strip-width ahead of current scroll position.
-        { root: stripEl, rootMargin: "0px 600px 0px 600px", threshold: 0 }
-      );
-
-      let observed = 0;
-      for (let i = start; i < end; i++) {
-        const el = stripEl.querySelector(`[data-strip-sentinel="${i}"]`) as HTMLElement | null;
-        if (el) { observer.observe(el); observed++; }
-      }
-      if (observed === 0) { observer.disconnect(); continue; }
-
-      sentinelsFound++;
-      batchObservers.push(observer);
-    }
-
-    tracing_log(`[GalleryReader] STRIP_OBSERVERS_SETUP: gid=${gid} sentinels_found=${sentinelsFound} already_fetched=${alreadyFetched}`);
-  }
-
-  /** Fetch one detail-page batch of page entries and merge into gallery.pages.
-   *  Registers the in-flight promise in stripFetchInFlight so loadImage can
-   *  await it rather than firing a redundant call. */
-  function fetchStripBatch(gid: number, detailPage: number): Promise<void> {
-    // If there's already an in-flight fetch for this batch, return it.
-    const existing = stripFetchInFlight.get(detailPage);
-    if (existing) return existing;
-
-    const p = _fetchStripBatchImpl(gid, detailPage);
-    stripFetchInFlight.set(detailPage, p);
-    p.finally(() => stripFetchInFlight.delete(detailPage));
-    return p;
-  }
-
-  async function _fetchStripBatchImpl(gid: number, detailPage: number) {
-    if (!alive || !gallery || activeGid !== gid) return;
-
-    // Local galleries have image_path set and empty page_url — no network fetch needed.
-    // enqueueThumb handles these directly via image_path.
-    const firstPage = gallery.pages[0];
-    if (firstPage && firstPage.image_path && !firstPage.page_url) return;
-
-    const bs = get(detailBatchState);
-    // Don't fetch if already fetched (could be fetched by detail page in the background).
-    if (bs?.fetchedDetailPages.has(detailPage)) {
-      tracing_log(`[GalleryReader] STRIP_FETCH_BATCH: gid=${gid} detail_page=${detailPage} already_fetched=true`);
-      // Entries may already be in pageEntries — sync into gallery.pages.
-      syncBatchStateToGallery(gid);
-      // Enqueue thumbnails for this batch's pages — entries are present in pageEntries
-      // but enqueueThumb was never called for them since we skipped the IPC fetch.
-      if (bs) {
-        const ppb = bs.pagesPerBatch ?? 20;
-        const start = detailPage * ppb;
-        const end = Math.min(start + ppb, totalPages);
-        for (let i = start; i < end; i++) {
-          enqueueThumb(i);
-        }
-      }
-      return;
-    }
-
-    tracing_log(`[GalleryReader] STRIP_FETCH_BATCH: gid=${gid} detail_page=${detailPage} already_fetched=false`);
-
-    if (fetchingBatches.has(detailPage)) return;
-    fetchingBatches.add(detailPage);
-
-    const token = bs?.token ?? gallery.token;
-    const pagesPerBatch = bs?.pagesPerBatch ?? 20;
-
-    try {
-      const ppb = detailPage === 0 ? undefined : pagesPerBatch;
-      const result = await getGalleryPagesBatch(gid, token, detailPage, ppb);
-      if (!alive || activeGid !== gid) return;
-
-      // Merge entries into gallery.pages (mutate in place — Svelte 5 proxy tracks writes).
-      for (const entry of result.pages) {
-        gallery!.pages[entry.page_index] = entry;
-      }
-
-      // Update the shared batch state so the detail page sees the new entries.
-      const cur = get(detailBatchState);
-      if (cur && cur.gid === gid) {
-        for (const entry of result.pages) {
-          cur.pageEntries[entry.page_index] = entry;
-        }
-        cur.fetchedDetailPages.add(detailPage);
-        // Update gallery showkey so reader can use fast path for image fetches.
-        if (result.showkey && !gallery!.showkey) {
-          gallery!.showkey = result.showkey;
-        }
-        // Update scalar fields that may have changed.
-        // NOTE: totalPageCount is intentionally NOT updated here — it is authoritative
-        // only in GalleryDetail.fetchBatch (set from HTML parse). Never overwrite it
-        // from the reader side to prevent stale spreads from clobbering the real value.
-        const newPagesPerBatch = (detailPage === 0 && result.pages.length > 0)
-          ? result.pages.length
-          : cur.pagesPerBatch;
-        const newShowkey = result.showkey ?? cur.showkey;
-        if (newPagesPerBatch !== cur.pagesPerBatch || newShowkey !== cur.showkey) {
-          detailBatchState.set({ ...cur, pagesPerBatch: newPagesPerBatch, showkey: newShowkey });
-        }
-      }
-
-      tracing_log(`[GalleryReader] STRIP_FETCH_DONE: gid=${gid} detail_page=${detailPage} new_pages=${result.pages.length}`);
-
-      // Enqueue thumbnails for this batch.
-      for (const entry of result.pages) {
-        enqueueThumb(entry.page_index);
-      }
-
-      // Re-setup observers for any remaining unfetched batches.
-      requestAnimationFrame(() => {
-        if (alive && activeGid === gid) setupStripBatchObservers(gid);
-      });
-    } catch (err) {
-      if (alive && activeGid === gid) {
-        console.error(`[GalleryReader] fetchStripBatch p=${detailPage} failed:`, err);
-      }
-    } finally {
-      fetchingBatches.delete(detailPage);
-    }
-  }
-
-  /** Sync any entries from detailBatchState.pageEntries into gallery.pages. */
-  function syncBatchStateToGallery(gid: number) {
-    if (!gallery || activeGid !== gid) return;
-    const bs = get(detailBatchState);
-    if (!bs || bs.gid !== gid) return;
-    for (const [idxStr, entry] of Object.entries(bs.pageEntries)) {
-      const idx = Number(idxStr);
-      const existing = gallery.pages[idx];
-      if (!existing || !existing.page_url) {
-        gallery.pages[idx] = entry;
-      }
-    }
-  }
-
-  // Touch swipe state for page navigation (page mode only)
-  let touchStartX = 0;
-  let touchStartY = 0;
-  const SWIPE_MIN_DISTANCE = 50;
-  const SWIPE_MAX_VERTICAL = 80; // ignore if too vertical
-
-  function handleTouchStart(e: TouchEvent) {
-    if (mode !== "page") return;
-    touchStartX = e.touches[0].clientX;
-    touchStartY = e.touches[0].clientY;
-  }
-
-  function handleTouchEnd(e: TouchEvent) {
-    if (mode !== "page" || !gallery) return;
-    const dx = e.changedTouches[0].clientX - touchStartX;
-    const dy = e.changedTouches[0].clientY - touchStartY;
-    if (Math.abs(dy) > SWIPE_MAX_VERTICAL) return; // too vertical
-    if (Math.abs(dx) < SWIPE_MIN_DISTANCE) return;  // too short
-    if (dx < 0) {
-      goToPage(currentPage + 1); // swipe left → next page
-    } else {
-      goToPage(currentPage - 1); // swipe right → prev page
-    }
-  }
-
-  function handleStripWheel(e: WheelEvent) {
-    e.preventDefault();
-    (e.currentTarget as HTMLElement).scrollLeft += e.deltaY;
-  }
-
-  // Attach wheel listener as non-passive so preventDefault() works.
-  function stripWheelAction(node: HTMLElement) {
-    node.addEventListener("wheel", handleStripWheel, { passive: false });
-    return { destroy() { node.removeEventListener("wheel", handleStripWheel); } };
-  }
-
-  function handleStripScroll() {
-    if (!stripEl || !gallery) return;
-    // Debounce at 300ms so rapid scrolling doesn't fire dozens of requests.
-    if (thumbRequestTimer !== null) clearTimeout(thumbRequestTimer);
-    thumbRequestTimer = setTimeout(() => {
-      if (!stripEl || !gallery || !activeGid) return;
-      const THUMB_W = 52;
-      const GAP = 4;
-      const stride = THUMB_W + GAP;
-      const left = stripEl.scrollLeft;
-      const right = left + stripEl.clientWidth;
-      // Load a 2-thumb buffer outside the visible window.
-      const startIdx = Math.max(0, Math.floor(left / stride) - 2);
-      const endIdx = Math.min(totalPages - 1, Math.ceil(right / stride) + 2);
-      for (let i = startIdx; i <= endIdx; i++) {
-        enqueueThumb(i);
-      }
-      // Re-setup batch observers in case new sentinels are now in range.
-      setupStripBatchObservers(activeGid);
-    }, 300);
-  }
-
-  // Sync any newly-available shared store paths into local thumbPaths reactively.
-  $effect(() => {
-    const shared = $detailPageThumbs;
-    if (!shared || !gallery || shared.gid !== gallery.gid) return;
-    for (const [idxStr, rawPath] of Object.entries(shared.paths)) {
-      const idx = Number(idxStr);
-      if (!(idx in thumbPaths)) {
-        thumbPaths[idx] = convertFileSrc(rawPath);
-      }
-    }
-  });
-
-  // Load thumbnails for the visible strip area whenever strip becomes visible.
-  // Limited to ±5 pages (11 total max) to avoid burst requests.
-  // Also (re-)setup batch sentinels so unfetched batches trigger a fetch.
-  // readerOpenCount is read here as a dependency so this effect re-runs on every
-  // gallery open, even when showControls is already true and activeGid is unchanged.
-  $effect(() => {
-    void readerOpenCount; // dependency — forces re-run on every open
-    if (!showControls || !gallery || mode !== "page" || !activeGid) return;
-    const gid = activeGid;
-    const half = 5;
-    const start = Math.max(0, currentPage - half);
-    const end = Math.min(totalPages - 1, currentPage + half);
-    for (let i = start; i <= end; i++) {
-      enqueueThumb(i);
-    }
-    // Setup observers after a tick so the strip DOM has rendered.
-    requestAnimationFrame(() => {
-      if (alive && activeGid === gid) setupStripBatchObservers(gid);
-    });
-  });
-
-  // Progress is persisted at most every PROGRESS_SAVE_MS while paging, and
-  // always on close — not on every single page turn (each save is an IPC + DB write).
   const PROGRESS_SAVE_MS = 800;
   let progressTimer: ReturnType<typeof setTimeout> | null = null;
   function scheduleSaveProgress(idx: number) {
@@ -618,269 +157,574 @@
     }, PROGRESS_SAVE_MS);
   }
 
+  let pageViewEl: HTMLDivElement | undefined = $state();
+
   function goToPage(idx: number) {
-    if (idx >= 0 && idx < totalPages && idx !== currentPage) {
-      $readerPage = idx;
-      scheduleSaveProgress(idx);
+    if (idx < 0 || idx >= totalPages || idx === currentPage) {
+      if (idx >= totalPages && totalPages > 0) toast($t("reader.last_page"), { duration: 1600 });
+      return;
     }
+    $readerPage = idx;
+    resetZoom();
+    if (pageViewEl) pageViewEl.scrollTop = 0;
+    scheduleSaveProgress(idx);
+  }
+
+  const next = () => goToPage(currentPage + 1);
+  const prev = () => goToPage(currentPage - 1);
+  /** Visual left/right, honouring reading direction. */
+  const goLeft = () => (rtl ? next() : prev());
+  const goRight = () => (rtl ? prev() : next());
+
+  /** Space / PageDown in fit-width: scroll down the page first, then turn. */
+  function advance() {
+    const el = pageViewEl;
+    if (mode === "page" && fitWidth && el && el.scrollTop + el.clientHeight < el.scrollHeight - 4) {
+      el.scrollBy({ top: el.clientHeight * 0.85, behavior: "smooth" });
+      return;
+    }
+    next();
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (!gallery) return;
+    if (!$readerGallery) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
     if (e.key === "Escape") {
-      // The reader is the top-most layer: don't let the detail panel's own
-      // window Escape handler also run for this key press and close it too.
+      // The reader is the top-most layer: the detail panel's Escape handler
+      // must not also run for this key press.
       e.stopImmediatePropagation();
+      if (zoom > 1) { resetZoom(); return; }
+      if (isFullscreen) { toggleFullscreen(); return; }
       handleClose();
       return;
     }
-    if (mode === "page") {
-      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
-        e.preventDefault();
-        goToPage(currentPage + 1);
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
-        e.preventDefault();
-        goToPage(currentPage - 1);
-      }
+    if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); return; }
+    if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMode(); return; }
+    if (mode !== "page") return;
+    switch (e.key) {
+      case "ArrowRight": e.preventDefault(); goRight(); break;
+      case "ArrowLeft": e.preventDefault(); goLeft(); break;
+      case "ArrowDown":
+        if (!fitWidth) { e.preventDefault(); next(); }
+        break;
+      case "ArrowUp":
+        if (!fitWidth) { e.preventDefault(); prev(); }
+        break;
+      case " ":
+      case "PageDown": e.preventDefault(); if (e.shiftKey) prev(); else advance(); break;
+      case "PageUp": e.preventDefault(); prev(); break;
+      case "Home": e.preventDefault(); goToPage(0); break;
+      case "End": e.preventDefault(); goToPage(totalPages - 1); break;
     }
   }
 
+  // Click zones: outer thirds turn pages (direction-aware), middle toggles bars.
+  let suppressClick = false;
   function handlePageViewClick(e: MouseEvent) {
-    if (!gallery || mode !== "page") return;
+    if (mode !== "page") return;
+    if (suppressClick) { suppressClick = false; return; }
+    if (zoom > 1) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e.clientX - rect.left;
     const third = rect.width / 3;
-    if (x < third) {
-      goToPage(currentPage - 1);
-    } else if (x > third * 2) {
-      goToPage(currentPage + 1);
-    } else {
-      showControls = !showControls;
+    if (x < third) goLeft();
+    else if (x > third * 2) goRight();
+    else toggleControls();
+  }
+
+  // Wheel: ctrl/cmd + wheel zooms; plain wheel turns pages in "contain" fit.
+  let lastWheelTurn = 0;
+  function handleWheel(e: WheelEvent) {
+    if (mode !== "page") return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0025);
+      zoomAt(e.clientX, e.clientY, zoom * factor);
+      return;
+    }
+    if (zoom > 1) {
+      e.preventDefault();
+      panBy(-e.deltaX, -e.deltaY);
+      return;
+    }
+    if (fitWidth) return; // natural scrolling within a tall page
+    if (Math.abs(e.deltaY) < 8) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - lastWheelTurn < 280) return;
+    lastWheelTurn = now;
+    if (e.deltaY > 0) next(); else prev();
+  }
+
+  function wheelAction(node: HTMLElement) {
+    node.addEventListener("wheel", handleWheel, { passive: false });
+    return { destroy() { node.removeEventListener("wheel", handleWheel); } };
+  }
+
+  // ── Zoom & pan (page mode) ────────────────────────────────────────────────
+
+  let zoom = $state(1);
+  let tx = $state(0);
+  let ty = $state(0);
+  let imgEl: HTMLImageElement | undefined = $state();
+  const MAX_ZOOM = 5;
+
+  function resetZoom() {
+    zoom = 1;
+    tx = 0;
+    ty = 0;
+  }
+
+  function clampPan() {
+    if (!imgEl || !pageViewEl) return;
+    const vw = pageViewEl.clientWidth;
+    const vh = pageViewEl.clientHeight;
+    const w = imgEl.offsetWidth * zoom;
+    const h = imgEl.offsetHeight * zoom;
+    const mx = Math.max(0, (w - vw) / 2);
+    const my = Math.max(0, (h - vh) / 2);
+    tx = Math.max(-mx, Math.min(mx, tx));
+    ty = Math.max(-my, Math.min(my, ty));
+  }
+
+  /** Zoom to `z`, keeping the screen point (cx, cy) fixed. */
+  function zoomAt(cx: number, cy: number, z: number) {
+    if (!pageViewEl) return;
+    const nz = Math.max(1, Math.min(MAX_ZOOM, z));
+    const rect = pageViewEl.getBoundingClientRect();
+    const px = cx - (rect.left + rect.width / 2);
+    const py = cy - (rect.top + rect.height / 2);
+    tx = px - ((px - tx) * nz) / zoom;
+    ty = py - ((py - ty) * nz) / zoom;
+    zoom = nz;
+    if (zoom <= 1.001) resetZoom();
+    else clampPan();
+  }
+
+  function panBy(dx: number, dy: number) {
+    tx += dx;
+    ty += dy;
+    clampPan();
+  }
+
+  function handleDblClick(e: MouseEvent) {
+    if (mode !== "page" || fitWidth) return;
+    e.preventDefault();
+    if (zoom > 1) resetZoom();
+    else zoomAt(e.clientX, e.clientY, 2.5);
+  }
+
+  // Pointer drag pans a zoomed page; a horizontal swipe turns pages.
+  let dragId: number | null = null;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragLastX = 0;
+  let dragLastY = 0;
+  let dragMoved = false;
+  let dragIsTouch = false;
+
+  function onPointerDown(e: PointerEvent) {
+    if (mode !== "page" || e.button !== 0) return;
+    dragId = e.pointerId;
+    dragStartX = dragLastX = e.clientX;
+    dragStartY = dragLastY = e.clientY;
+    dragMoved = false;
+    dragIsTouch = e.pointerType === "touch";
+    if (zoom > 1) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    onPointerActivity();
+    if (dragId !== e.pointerId) return;
+    const dx = e.clientX - dragLastX;
+    const dy = e.clientY - dragLastY;
+    if (Math.abs(e.clientX - dragStartX) + Math.abs(e.clientY - dragStartY) > 6) dragMoved = true;
+    if (zoom > 1) panBy(dx, dy);
+    dragLastX = e.clientX;
+    dragLastY = e.clientY;
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    if (dragId !== e.pointerId) return;
+    dragId = null;
+    if (!dragMoved) return;
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false), 0);
+    if (zoom > 1 || !dragIsTouch || fitWidth) return;
+    const dx = e.clientX - dragStartX;
+    const dy = e.clientY - dragStartY;
+    if (Math.abs(dx) < 50 || Math.abs(dy) > 80) return;
+    // Swipe left reveals the page on the right.
+    if (dx < 0) goRight(); else goLeft();
+  }
+
+  // ── Fullscreen ────────────────────────────────────────────────────────────
+
+  let isFullscreen = $state(false);
+  async function toggleFullscreen() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const w = getCurrentWindow();
+      const next = !(await w.isFullscreen());
+      await w.setFullscreen(next);
+      isFullscreen = next;
+    } catch {
+      // Not supported on this platform.
     }
   }
 
-  async function saveProgress(pageIdx: number, g: GalleryPages | null = gallery, total: number = totalPages) {
-    if (!g) return;
-    const isCompleted = pageIdx >= total - 1;
+  // ── Modes & preferences ───────────────────────────────────────────────────
+
+  function toggleMode() {
+    $readerMode = mode === "page" ? "scroll" : "page";
+    resetZoom();
+    if ($readerMode === "scroll") {
+      // Jump the scroll view to the current page once it renders.
+      pendingScrollTo = currentPage;
+    } else {
+      session?.focus(currentPage);
+    }
+  }
+
+  function toggleDirection() {
+    $readerDirection = rtl ? "ltr" : "rtl";
+  }
+
+  function toggleFit() {
+    $readerFit = fitWidth ? "contain" : "width";
+    resetZoom();
+  }
+
+  // ── Scroll mode ───────────────────────────────────────────────────────────
+
+  let scrollContainer: HTMLDivElement | undefined = $state();
+  let pendingScrollTo: number | null = null;
+  let scrollObserver: IntersectionObserver | null = null;
+
+  // On entering scroll mode, jump to the page being read.
+  $effect(() => {
+    if (mode !== "scroll" || !scrollContainer) return;
+    const container = scrollContainer;
+    untrack(() => {
+      const target = pendingScrollTo ?? currentPage;
+      pendingScrollTo = null;
+      requestAnimationFrame(() => {
+        const el = container.querySelector<HTMLElement>(`[data-scroll-page="${target}"]`);
+        if (el) container.scrollTo({ top: el.offsetTop });
+      });
+    });
+  });
+
+  function scrollPageAction(node: HTMLElement, idx: number) {
+    node.dataset.scrollPage = String(idx);
+    if (!scrollObserver) {
+      scrollObserver = new IntersectionObserver(
+        (items) => {
+          const s = session;
+          if (!s) return;
+          for (const it of items) {
+            const i = Number((it.target as HTMLElement).dataset.scrollPage);
+            if (it.isIntersecting) {
+              s.loadImage(i);
+              if (i + 1 < totalPages) s.loadImage(i + 1);
+              if (i + 2 < totalPages) s.loadImage(i + 2);
+            }
+          }
+        },
+        { root: node.closest(".scroll-view"), rootMargin: "800px 0px" },
+      );
+    }
+    scrollObserver.observe(node);
+    return { destroy() { scrollObserver?.unobserve(node); } };
+  }
+
+  // Track the page at the middle of the viewport in scroll mode.
+  let scrollRaf = 0;
+  function handleScroll() {
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      if (!scrollContainer) return;
+      const mid = scrollContainer.scrollTop + scrollContainer.clientHeight / 2;
+      const nodes = scrollContainer.querySelectorAll<HTMLElement>("[data-scroll-page]");
+      let lo = 0;
+      let hi = nodes.length - 1;
+      while (lo < hi) {
+        const m = (lo + hi + 1) >> 1;
+        if (nodes[m].offsetTop <= mid) lo = m; else hi = m - 1;
+      }
+      const idx = Number(nodes[lo]?.dataset.scrollPage ?? 0);
+      if (idx !== currentPage) {
+        $readerPage = idx;
+        scheduleSaveProgress(idx);
+      }
+    });
+  }
+
+  $effect(() => {
+    if (mode !== "scroll") {
+      scrollObserver?.disconnect();
+      scrollObserver = null;
+    }
+  });
+
+  // ── Thumbnail strip ───────────────────────────────────────────────────────
+
+  let stripEl: HTMLDivElement | undefined = $state();
+  let stripObserver: IntersectionObserver | null = null;
+  const THUMB_STRIDE = 56; // .thumb-item width 52 + gap 4
+
+  function stripThumbAction(node: HTMLElement, idx: number) {
+    node.dataset.stripIdx = String(idx);
+    if (!stripObserver) {
+      stripObserver = new IntersectionObserver(
+        (items) => {
+          for (const it of items) {
+            const i = Number((it.target as HTMLElement).dataset.stripIdx);
+            if (it.isIntersecting) session?.requestThumb(i);
+            else session?.dropThumb(i);
+          }
+        },
+        { root: node.closest(".thumb-strip"), rootMargin: "0px 300px" },
+      );
+    }
+    stripObserver?.observe(node);
+    return { destroy() { stripObserver?.unobserve(node); } };
+  }
+
+  $effect(() => {
+    if (!showControls) {
+      stripObserver?.disconnect();
+      stripObserver = null;
+    }
+  });
+
+  // Keep the current page centred in the strip.
+  $effect(() => {
+    if (!stripEl || !showControls) return;
+    const page = currentPage;
+    const left = page * THUMB_STRIDE - stripEl.clientWidth / 2 + 26;
+    untrack(() => stripEl!.scrollTo({ left: Math.max(0, left), behavior: "smooth" }));
+  });
+
+  function stripWheelAction(node: HTMLElement) {
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        node.scrollLeft += e.deltaY;
+      }
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return { destroy() { node.removeEventListener("wheel", onWheel); } };
+  }
+
+  // ── Progress & close ──────────────────────────────────────────────────────
+
+  async function saveProgress(pageIdx: number, gid = session?.gid, total = totalPages) {
+    if (gid === undefined) return;
     const progress: ReadProgress = {
-      gid: g.gid,
+      gid,
       last_page_read: pageIdx,
       total_pages: total,
       last_read_at: Math.floor(Date.now() / 1000),
-      is_completed: isCompleted,
+      is_completed: pageIdx >= total - 1,
     };
     try {
       await updateReadProgress(progress);
     } catch { /* not critical */ }
   }
 
-  async function handleClose() {
-    // Disconnect strip batch observers before cancelling anything.
-    for (const obs of batchObservers) obs.disconnect();
-    batchObservers = [];
-    // Cancel full-size image downloads immediately.
-    if (activeGid !== null) {
-      tracing_log(`[GalleryReader] handleClose: cancelling downloads for gid=${activeGid}`);
-      cancelImageDownloads(activeGid).catch(() => {});
-    }
-    // Snapshot everything needed for persistence, then close the UI immediately.
-    // Previously the overlay stayed up until two IPC round-trips (+ DB writes)
-    // finished, which made the back button feel unresponsive.
+  function handleClose() {
     if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
-    if (preloadTimer) { clearTimeout(preloadTimer); preloadTimer = null; }
-    const closingGallery = gallery;
+    if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+    const closingGid = session?.gid;
     const closingTotal = totalPages;
     const closingPage = currentPage;
-    const closingSession = sessionId;
+    const closingSession = $readerSessionId;
     const closingViewed = pagesViewed.size;
-    const persist = async () => {
+    session?.endReading();
+    if (isFullscreen) toggleFullscreen();
+    // Persist in the background; the UI closes immediately.
+    void (async () => {
       if (closingSession !== null) {
         try {
           await endReadingSession(closingSession, Math.floor(Date.now() / 1000), closingViewed);
         } catch { /* ignore */ }
       }
-      await saveProgress(closingPage, closingGallery, closingTotal);
-    };
-    // Fire-and-forget, but issued before any state change so these IPC writes
-    // are queued ahead of anything the reopened detail page sends afterwards.
-    void persist();
+      await saveProgress(closingPage, closingGid, closingTotal);
+    })();
     const source = $readerSourceGallery;
     $readerGallery = null;
     $readerPage = 0;
     $readerSessionId = null;
     $readerSourceGallery = null;
     if (source !== null) {
-      // Returning to the detail page — preserve detailBatchState so the detail
-      // page can continue batch fetching without re-fetching already-loaded batches.
+      // Back to the detail page, which reuses the same session.
       $detailGallery = source;
     } else {
-      // Navigating away entirely — cancel all pending thumbnail downloads.
-      setActiveDetailGallery(null).catch(() => {});
-      detailBatchState.set(null);
+      releaseGallerySession();
     }
   }
 
-  function toggleMode() {
-    $readerMode = mode === "page" ? "scroll" : "page";
-    if (mode === "scroll") {
-      // Load a small initial batch for scroll mode.
-      for (let i = 0; i < Math.min(5, totalPages); i++) {
-        loadImage(i);
-      }
-    }
-  }
+  // ── Derived view state ────────────────────────────────────────────────────
 
-  function handleScrollImageVisible(pageIdx: number) {
-    if (!alive) return;
-    loadImage(pageIdx);
-    // Also preload the next 2 images for smooth scrolling.
-    for (let i = 1; i <= 2; i++) {
-      if (pageIdx + i < totalPages) loadImage(pageIdx + i);
-    }
-    pagesViewed.add(pageIdx);
-    if (pageIdx > currentPage) {
-      $readerPage = pageIdx;
-      scheduleSaveProgress(pageIdx);
-    }
-  }
-
-  function scrollImageAction(node: HTMLElement, pageIdx: number) {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            handleScrollImageVisible(pageIdx);
-          }
-        }
-      },
-      { root: scrollContainer, rootMargin: "200px" }
-    );
-    observer.observe(node);
-    return {
-      destroy() {
-        observer.disconnect();
-      },
-    };
-  }
+  let pageSrc = $derived(session?.images.get(currentPage) ?? null);
+  let pageThumb = $derived(session?.thumbs.get(currentPage) ?? null);
+  let pageFailed = $derived(session?.failedImages.has(currentPage) ?? false);
+  let progressPct = $derived(totalPages > 0 ? Math.round(((currentPage + 1) / totalPages) * 100) : 0);
 </script>
 
-{#if gallery}
-  <div class="reader-overlay">
-    <!-- Top bar -->
+<svelte:window onkeydown={handleKeydown} />
+
+{#if $readerGallery}
+  <div
+    class="reader-overlay"
+    class:cursor-hidden={cursorHidden && !showControls}
+    transition:fade={{ duration: 160 }}
+    onpointermove={onPointerActivity}
+    role="dialog"
+    aria-modal="true"
+    aria-label={$readerGallery.title}
+  >
     {#if showControls}
-      <div class="reader-bar top-bar" transition:slide={{ duration: 200, axis: 'y' }}>
-        <button class="bar-btn" onclick={handleClose}>
+      <div class="reader-bar top-bar" transition:fly={{ y: -24, duration: 180 }}>
+        <button class="icon-btn" onclick={handleClose} aria-label={$t("common.back")} title="{$t('common.back')} (Esc)">
           <svg width="18" height="18" viewBox="0 0 16 16" fill="none">
-            <path d="M10 4L6 8l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M10 4L6 8l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <span class="reader-title" title={gallery.title}>{gallery.title}</span>
-        <span class="page-counter">
-          {$t("reader.page_of", { current: currentPage + 1, total: totalPages })}
-        </span>
-        <button class="bar-btn" onclick={toggleMode}>
-          {mode === "page" ? $t("reader.scroll_mode") : $t("reader.page_mode")}
-        </button>
+        <span class="reader-title" title={$readerGallery.title}>{$readerGallery.title}</span>
+        <div class="bar-group">
+          {#if mode === "page"}
+            <button class="bar-btn" onclick={toggleDirection} title={$t("reader.direction_hint")}>
+              {rtl ? $t("reader.rtl") : $t("reader.ltr")}
+            </button>
+            <button class="bar-btn" onclick={toggleFit} title={$t("reader.fit_hint")}>
+              {fitWidth ? $t("reader.fit_width") : $t("reader.fit_screen")}
+            </button>
+          {/if}
+          <button class="bar-btn" onclick={toggleMode} title="{$t('reader.mode_hint')} (M)">
+            {mode === "page" ? $t("reader.scroll_mode") : $t("reader.page_mode")}
+          </button>
+          <button class="icon-btn" onclick={toggleFullscreen} aria-label={$t("reader.fullscreen")} title="{$t('reader.fullscreen')} (F)">
+            {#if isFullscreen}
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
+            {:else}
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+            {/if}
+          </button>
+        </div>
       </div>
     {/if}
 
     {#if mode === "page"}
       <div
         class="page-view"
+        class:fit-width={fitWidth}
+        class:zoomed={zoom > 1}
+        bind:this={pageViewEl}
         onclick={handlePageViewClick}
-        ontouchstart={handleTouchStart}
-        ontouchend={handleTouchEnd}
-        role="button"
-        tabindex="-1"
+        ondblclick={handleDblClick}
+        onpointerdown={onPointerDown}
+        onpointermove={onPointerMove}
+        onpointerup={onPointerUp}
+        onpointercancel={() => (dragId = null)}
+        use:wheelAction
+        role="presentation"
       >
-        {#if currentPage in loadedImages}
-          <img
-            src={loadedImages[currentPage]}
-            alt="Page {currentPage + 1}"
-            class="page-image"
-          />
-        {:else if currentPage in errorPages}
+        {#if pageSrc}
+          {#key pageSrc}
+            <img
+              bind:this={imgEl}
+              src={pageSrc}
+              alt={$t("reader.page_alt", { page: currentPage + 1 })}
+              class="page-image"
+              draggable="false"
+              decoding="async"
+              style="transform: translate({tx}px, {ty}px) scale({zoom});"
+              use:fadeIn
+            />
+          {/key}
+        {:else if pageFailed}
           <div class="page-status error">
             <span>{$t("reader.failed_page", { page: currentPage + 1 })}</span>
-            <button class="retry-btn" onclick={(e) => { e.stopPropagation(); delete errorPages[currentPage]; loadImage(currentPage); }}>
+            <button class="retry-btn" onclick={(e) => { e.stopPropagation(); session?.retryImage(currentPage); }}>
               {$t("reader.retry")}
             </button>
           </div>
         {:else}
-          <div class="page-spinner">
-            <svg class="arc-spinner" viewBox="0 0 44 44" width="44" height="44">
+          <div class="page-loading">
+            {#if pageThumb}
+              <img class="page-placeholder" src={pageThumb} alt="" draggable="false" />
+            {/if}
+            <svg class="arc-spinner" viewBox="0 0 44 44" width="44" height="44" aria-label={$t("reader.loading_page", { page: currentPage + 1 })}>
               <circle class="arc-track" cx="22" cy="22" r="18" />
               <circle class="arc-fill" cx="22" cy="22" r="18" />
             </svg>
           </div>
         {/if}
       </div>
-
-      {#if showControls}
-        <div class="reader-bar bottom-bar" transition:slide={{ duration: 200, axis: 'y' }}>
-          <!-- Preview strip: iterates ALL pages (totalPages), not just loaded entries.
-               Each batch boundary has a data-strip-sentinel attribute so the
-               IntersectionObserver can trigger the next batch fetch. -->
-          <div class="thumb-strip" bind:this={stripEl} onscroll={handleStripScroll} use:stripWheelAction role="listbox" aria-label="Page previews">
-            {#each { length: totalPages } as _, idx (idx)}
-              {@const isActive = idx === currentPage}
-              <button
-                class="thumb-item"
-                class:active={isActive}
-                onclick={() => goToPage(idx)}
-                aria-label="Go to page {idx + 1}"
-                aria-selected={isActive}
-                role="option"
-                data-strip-sentinel={idx}
-              >
-                {#if idx in thumbPaths}
-                  <img src={thumbPaths[idx]} alt="" class="thumb-img" />
-                {:else}
-                  <div class="thumb-skeleton"></div>
-                {/if}
-              </button>
-            {/each}
-          </div>
-          <div class="slider-row">
-            <div class="page-slider-wrap">
-              <Slider
-                min={1}
-                max={totalPages}
-                value={currentPage + 1}
-                onChange={(v) => goToPage(v - 1)}
-              />
-            </div>
-            <span class="pct-label">{Math.round((currentPage + 1) / totalPages * 100)}%</span>
-          </div>
-          <div class="page-label">{currentPage + 1} / {totalPages}</div>
-        </div>
-      {/if}
     {:else}
-      <div class="scroll-view" bind:this={scrollContainer}>
+      <div class="scroll-view" bind:this={scrollContainer} onscroll={handleScroll}>
         {#each { length: totalPages } as _, idx (idx)}
-          <div class="scroll-page" use:scrollImageAction={idx}>
-            {#if idx in loadedImages}
-              <img src={loadedImages[idx]} alt="Page {idx + 1}" />
-            {:else if idx in loadingPages}
-              <div class="scroll-skeleton">
-                <div class="skeleton-rect tall"></div>
-              </div>
-            {:else if idx in errorPages}
+          {@const src = session?.images.get(idx)}
+          <div class="scroll-page" use:scrollPageAction={idx}>
+            {#if src}
+              <img {src} alt={$t("reader.page_alt", { page: idx + 1 })} decoding="async" draggable="false" use:fadeIn />
+            {:else if session?.failedImages.has(idx)}
               <div class="scroll-placeholder error">
                 {$t("reader.failed_page", { page: idx + 1 })}
-                <button class="retry-btn" onclick={() => { delete errorPages[idx]; loadImage(idx); }}>
-                  {$t("reader.retry")}
-                </button>
+                <button class="retry-btn" onclick={() => session?.retryImage(idx)}>{$t("reader.retry")}</button>
               </div>
             {:else}
-              <div class="scroll-skeleton">
-                <div class="skeleton-rect tall"></div>
-                <span class="page-num">{idx + 1}</span>
-              </div>
+              <div class="scroll-placeholder"><span class="page-num">{idx + 1}</span></div>
             {/if}
           </div>
         {/each}
       </div>
+    {/if}
+
+    {#if showControls}
+      <div class="reader-bar bottom-bar" transition:fly={{ y: 24, duration: 180 }}>
+        {#if mode === "page"}
+          <div
+            class="thumb-strip"
+            bind:this={stripEl}
+            use:stripWheelAction
+            role="listbox"
+            aria-label={$t("reader.page_previews")}
+          >
+            {#each { length: totalPages } as _, idx (idx)}
+              {@const thumb = session?.thumbs.get(idx)}
+              <button
+                class="thumb-item"
+                class:active={idx === currentPage}
+                onclick={() => goToPage(idx)}
+                use:stripThumbAction={idx}
+                aria-label={$t("reader.page_alt", { page: idx + 1 })}
+                aria-selected={idx === currentPage}
+                role="option"
+              >
+                {#if thumb}
+                  <img src={thumb} alt="" class="thumb-img" draggable="false" use:fadeIn />
+                {:else}
+                  <div class="thumb-skeleton"><span>{idx + 1}</span></div>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="slider-row">
+          <span class="page-label">{currentPage + 1} / {totalPages}</span>
+          <div class="page-slider-wrap">
+            <Slider min={1} max={Math.max(1, totalPages)} value={currentPage + 1} onChange={(v) => goToPage(v - 1)} />
+          </div>
+          <span class="pct-label">{progressPct}%</span>
+        </div>
+      </div>
+    {:else}
+      <div class="mini-counter" transition:fade={{ duration: 150 }}>{currentPage + 1} / {totalPages}</div>
     {/if}
   </div>
 {/if}
@@ -894,11 +738,17 @@
     display: flex;
     flex-direction: column;
     color: #fff;
+    user-select: none;
+  }
+  .reader-overlay.cursor-hidden,
+  .reader-overlay.cursor-hidden * {
+    cursor: none !important;
   }
 
   .reader-bar {
-    background: rgba(0, 0, 0, 0.85);
-    flex-shrink: 0;
+    background: linear-gradient(rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.72));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     z-index: 10;
   }
 
@@ -910,8 +760,16 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    padding: 0.75rem 1.25rem;
-    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding: 0.6rem 1rem;
+    padding-top: max(0.6rem, env(safe-area-inset-top));
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .bar-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .bottom-bar {
@@ -921,15 +779,16 @@
     right: 0;
     display: flex;
     flex-direction: column;
-    padding: 0.875rem 1.25rem;
-    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
-    gap: 0.375rem;
+    padding: 0.75rem 1.25rem;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    gap: 0.5rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
 
   .slider-row {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.9rem;
   }
 
   .page-slider-wrap {
@@ -937,131 +796,131 @@
     min-width: 0;
   }
 
-  .pct-label {
+  .pct-label,
+  .page-label {
     font-size: 0.75rem;
-    color: rgba(255, 255, 255, 0.45);
+    color: rgba(255, 255, 255, 0.55);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    min-width: 2.75rem;
-    text-align: right;
+    min-width: 3.25rem;
   }
+  .pct-label { text-align: right; }
 
-  .page-label {
-    text-align: center;
-    font-size: 0.75rem;
-    color: rgba(255, 255, 255, 0.4);
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
-  }
-
-  .bar-btn {
-    padding: 0.35rem 0.7rem;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    background: rgba(255, 255, 255, 0.08);
+  .bar-btn,
+  .icon-btn {
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.07);
     color: #fff;
     font-size: 0.75rem;
     cursor: pointer;
-    display: flex;
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 0.25rem;
-    transition: background 0.15s;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
   }
+  .bar-btn { padding: 0 0.7rem; }
+  .icon-btn { width: 30px; padding: 0; }
+  .bar-btn:focus-visible,
+  .icon-btn:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: 2px; }
 
-  .bar-btn:hover {
-    background: rgba(255, 255, 255, 0.16);
+  @media (hover: hover) {
+    .bar-btn:hover,
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+    .thumb-item:hover { opacity: 0.8; }
+    .retry-btn:hover { background: rgba(255, 255, 255, 0.1); }
   }
 
   .reader-title {
     flex: 1;
+    min-width: 0;
     font-size: 0.85rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    opacity: 0.7;
-    font-weight: 500;
-  }
-
-  .page-counter {
-    font-size: 0.85rem;
-    opacity: 0.6;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
     font-weight: 500;
   }
 
   .page-view {
     flex: 1;
+    min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    /* Allow vertical pan while capturing horizontal swipe for page nav */
     touch-action: pan-y;
-    cursor: pointer;
-    user-select: none;
+    position: relative;
+  }
+  .page-view.zoomed {
+    cursor: grab;
+    touch-action: none;
+  }
+  .page-view.zoomed:active { cursor: grabbing; }
+  .page-view.fit-width {
+    overflow-y: auto;
+    align-items: flex-start;
   }
 
   .page-image {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
+    transform-origin: center center;
     will-change: transform;
-    animation: fade-in 0.3s ease;
+  }
+  .fit-width .page-image {
+    max-height: none;
+    width: min(100%, 1100px);
+    height: auto;
   }
 
-  @keyframes fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
+  :global(.page-image.fade-in),
+  :global(.scroll-page img.fade-in) {
+    transition: opacity 0.18s ease;
   }
 
-  /* Arc spinner for page loading */
-  .page-spinner {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
+  .page-loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+  }
+  .page-placeholder {
+    position: absolute;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
     height: 100%;
+    object-fit: contain;
+    filter: blur(6px) brightness(0.55);
+    transform: scale(1.01);
   }
-
   .arc-spinner {
+    position: relative;
     animation: arc-rotate 1s linear infinite;
     overflow: visible;
   }
-
   .arc-track {
     fill: none;
-    stroke: rgba(255, 255, 255, 0.1);
+    stroke: rgba(255, 255, 255, 0.15);
     stroke-width: 4;
   }
-
   .arc-fill {
     fill: none;
     stroke: var(--accent, #7c3aed);
     stroke-width: 4;
     stroke-linecap: round;
-    /* circumference of r=18 is ~113.1; 270° arc = 84.8, gap = 28.3 */
     stroke-dasharray: 84.8 28.3;
-    stroke-dashoffset: 0;
   }
-
   @keyframes arc-rotate {
-    to { transform: rotate(360deg); transform-origin: 22px 22px; }
-  }
-
-  /* Scroll mode skeleton */
-  .skeleton-rect.tall {
-    width: 100%;
-    min-height: 500px;
-    aspect-ratio: auto;
-    background: rgba(255, 255, 255, 0.04);
-    border-radius: 2px;
-    animation: skeleton-pulse 1.8s ease-in-out infinite;
-  }
-
-  @keyframes skeleton-pulse {
-    0%, 100% { opacity: 0.4; }
-    50% { opacity: 0.8; }
+    to { transform: rotate(360deg); }
   }
 
   .page-status {
@@ -1069,30 +928,33 @@
     flex-direction: column;
     align-items: center;
     gap: 0.75rem;
-    opacity: 0.4;
     font-size: 0.85rem;
   }
-
-  .page-status.error {
-    color: var(--red, #f87171);
-    opacity: 1;
-  }
+  .page-status.error { color: #fca5a5; }
 
   .retry-btn {
-    margin-top: 0.25rem;
-    padding: 0.35rem 0.85rem;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    padding: 0.4rem 0.9rem;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
     background: transparent;
     color: #fff;
     cursor: pointer;
-    font-size: 0.75rem;
+    font-size: 0.78rem;
   }
 
-  .retry-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
+  .mini-counter {
+    position: absolute;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.55);
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
   }
-
 
   .scroll-view {
     flex: 1;
@@ -1100,116 +962,87 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: 4px;
   }
-
   .scroll-page {
     width: 100%;
     max-width: 900px;
     display: flex;
     justify-content: center;
+    flex-shrink: 0;
   }
-
   .scroll-page img {
     width: 100%;
     height: auto;
     display: block;
-    animation: fade-in 0.3s ease;
   }
-
-  .scroll-skeleton {
-    width: 100%;
-    min-height: 500px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    position: relative;
-  }
-
   .scroll-placeholder {
     width: 100%;
-    min-height: 400px;
+    aspect-ratio: 1 / 1.414;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     font-size: 0.85rem;
-    opacity: 0.3;
+    background: rgba(255, 255, 255, 0.03);
   }
-
-  .scroll-placeholder.error {
-    color: var(--red, #f87171);
-    opacity: 1;
-  }
-
+  .scroll-placeholder.error { color: #fca5a5; }
   .page-num {
     font-size: 1.8rem;
     font-weight: 200;
     opacity: 0.3;
-    position: absolute;
     font-variant-numeric: tabular-nums;
   }
 
-  /* Preview thumbnail strip */
   .thumb-strip {
     display: flex;
-    flex-direction: row;
     gap: 4px;
     overflow-x: auto;
     overflow-y: hidden;
-    height: 74px;
+    height: 76px;
     align-items: center;
     padding: 0 2px;
-    /* Hide scrollbar but keep scroll functionality */
     scrollbar-width: none;
   }
-  .thumb-strip::-webkit-scrollbar {
-    display: none;
-  }
+  .thumb-strip::-webkit-scrollbar { display: none; }
 
   .thumb-item {
     flex-shrink: 0;
     width: 52px;
-    height: 66px;
-    border-radius: 3px;
+    height: 68px;
+    border-radius: 4px;
     overflow: hidden;
     border: 1.5px solid rgba(255, 255, 255, 0.12);
     background: rgba(255, 255, 255, 0.06);
     padding: 0;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: 0.45;
+    opacity: 0.5;
     transition: opacity 0.12s, border-color 0.12s, transform 0.12s;
-    position: relative;
   }
-
-  .thumb-item:hover {
-    opacity: 0.75;
-  }
-
   .thumb-item.active {
     opacity: 1;
     border-color: var(--accent, #8b5cf6);
     transform: scale(1.08);
-    z-index: 1;
   }
-
   .thumb-img {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
   }
-
   .thumb-skeleton {
     width: 100%;
     height: 100%;
-    background: rgba(255, 255, 255, 0.07);
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.06);
     animation: skeleton-pulse 1.8s ease-in-out infinite;
   }
-
+  @keyframes skeleton-pulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 0.9; }
+  }
 </style>

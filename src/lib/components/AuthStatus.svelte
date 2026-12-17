@@ -56,12 +56,16 @@
     transition: all 0.15s;
   }
 
-  button:hover:not(:disabled) {
-    background: var(--danger-bg);
-  }
-
   button:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    button:hover:not(:disabled) {
+      background: var(--danger-bg);
+    }
   }
 </style>

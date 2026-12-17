@@ -3,32 +3,32 @@
   import Slider from "./Slider.svelte";
   import FavoriteDialog from "./FavoriteDialog.svelte";
   import LocalMetadataEditor from "./LocalMetadataEditor.svelte";
+  import StarRating from "./StarRating.svelte";
 
   // When true, renders as a full-page inline element (no fixed overlay, no animation).
   // When false (default), renders as fixed side-panel overlay.
   let { fullPage = false }: { fullPage?: boolean } = $props();
-  import { convertFileSrc } from "@tauri-apps/api/core";
-  import { detailGallery, detailPageThumbs, detailBatchState, detailOpenedAsLocal } from "$lib/stores/detail";
+  import { detailGallery, detailOpenedAsLocal } from "$lib/stores/detail";
   import { readerGallery, readerPage, readerSessionId, readerSourceGallery } from "$lib/stores/reader";
   import { detailExpanded, detailPreviewSize, libraryRefreshTick, deviceClass } from "$lib/stores/ui";
   import { thumbSrc } from "$lib/utils/thumb";
   import { categoryColor } from "$lib/utils/category";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { get } from "svelte/store";
   import { getFavoriteStatus, folderColor } from "$lib/api/favorites";
-  import { submitDownloadQueue, getLocalGalleryPages, deleteLocalGallery, syncLocalGallery } from "$lib/api/library";
+  import { submitDownloadQueue, deleteLocalGallery, syncLocalGallery } from "$lib/api/library";
   import {
     getReadProgress,
     startReadingSession,
     fetchGalleryMetadata,
-    setActiveDetailGallery,
     getDetailPreviewSize,
     setDetailPreviewSize,
-    getGalleryPagesBatch,
   } from "$lib/api/reader";
-  import { enqueuePageThumb, resetPageThumbs, setThumbReadyCallback } from "$lib/stores/pageThumbs";
-  import type { GalleryPageEntry } from "$lib/api/reader";
   import type { Gallery } from "$lib/api/galleries";
+  import { openGallerySession, releaseGallerySession, type GallerySession } from "$lib/stores/gallerySession.svelte";
+  import { toast } from "$lib/stores/toast";
+  import { fadeIn } from "$lib/utils/fadeIn";
+  import { confirmDialog } from "$lib/stores/dialog";
 
   let gallery = $state<Gallery | null>(null);
   let loading = $state(false);
@@ -37,19 +37,10 @@
   // Determines whether to go fully offline (no network calls).
   let openedAsLocal = $state(false);
 
-  // Page entries indexed by page_index. Sparse — only populated for fetched batches.
-  let pageEntries = $state<Record<number, GalleryPageEntry>>({});
-  // Total number of pages in the gallery (from first batch response).
-  let totalPageCount = $state(0);
-
-  // page_index -> local thumbnail path (downloaded via Rust).
-  let pageThumbPaths = $state<Record<number, string>>({});
-
-  // Track which gallery we opened to avoid stale updates.
+  // Pages, thumbnails and images live in the shared gallery session, which the
+  // reader uses too (see stores/gallerySession.svelte.ts).
+  let session = $state<GallerySession | null>(null);
   let currentGid = $state<number | null>(null);
-
-  // Showkey from the gallery pages response.
-  let showkey = $state<string | null>(null);
 
   // Expand/collapse state.
   let expanded = $state(false);
@@ -57,36 +48,11 @@
   // Preview thumbnail size — synced with store/config.
   let previewSize = $state(120);
 
-  // --- Batch loading state ---
-  // Which detail pages (p=0, p=1, ...) have been fetched or are being fetched.
-  let fetchedDetailPages = new Set<number>();
-  let fetchingDetailPages = new Set<number>();
-  // How many thumbnails ExHentai returns per detail page (20 or 40 depending on site settings).
-  // Learned from the p=0 response and passed to all subsequent batch fetches.
-  let pagesPerBatch = 20;
-
-  // Thumbnail download tracking — queue/concurrency managed by pageThumbs service.
-
-  // IntersectionObservers for batch sentinels.
-  let batchObservers: IntersectionObserver[] = [];
-
-  // Track whether component is still alive (not destroyed).
-  let alive = true;
-
   // Download to local library state.
   let downloading = $state(false);
-  let downloadMessage = $state("");
 
   onDestroy(() => {
-    alive = false;
-    setThumbReadyCallback(null);
-    cleanupAll();
-    // Cancel pending page thumbnail downloads.
-    setActiveDetailGallery(null).catch(() => {});
-    // Wipe shared state only if the reader isn't open (it may be holding a reference).
-    if (!get(readerGallery)) {
-      detailBatchState.set(null);
-    }
+    if (!get(readerGallery)) releaseGallerySession();
   });
 
   // Load saved preview size on mount.
@@ -102,141 +68,41 @@
     expanded = $detailExpanded;
   });
 
-  // Subscribe to store — load on open.
+  // Open / close as the detail store changes.
   $effect(() => {
     const g = $detailGallery;
-    imgLoaded = false;
-    loadingMetadata = false;
-    showkey = null;
-    favcat = null;
-    favnote = "";
-    showFavDialog = false;
-    downloading = false;
-    downloadMessage = "";
+    untrack(() => {
+      imgLoaded = false;
+      favcat = null;
+      favnote = "";
+      showFavDialog = false;
+      downloading = false;
 
-    // Detect same-gallery re-open (e.g. returning from the reader).
-    // We use detailBatchState.gid instead of currentGid because currentGid gets
-    // nulled when the detail closes to open the reader (g=null branch below), so
-    // checking currentGid would always see a new gallery after reader exit.
-    const existingBs = get(detailBatchState);
-    const sameGallery = g !== null && existingBs !== null && existingBs.gid === g.gid;
-
-    if (!sameGallery) {
-      totalPageCount = 0;
-      fetchedDetailPages = new Set();
-      fetchingDetailPages = new Set();
-      pagesPerBatch = 20;
-      cleanupObservers();
-      // Only wipe detailBatchState here when opening a NEW gallery (g !== null).
-      // When g=null (detail closing to open reader), the batch state must survive
-      // so the reader can use it and sameGallery detection works on return.
-      // The g=null branch below handles wiping when the reader is not open.
-      if (g !== null) {
-        detailBatchState.set(null);
-      }
-    } else {
-      // Restore local state from shared store so the detail page renders instantly.
-      fetchedDetailPages = existingBs!.fetchedDetailPages;
-      pageEntries = existingBs!.pageEntries;
-      pagesPerBatch = existingBs!.pagesPerBatch;
-      showkey = existingBs!.showkey;
-      if (existingBs!.totalPageCount > 0) {
-        totalPageCount = existingBs!.totalPageCount;
-        console.log(`[GalleryDetail] TOTAL_PAGES_SET: gid=${g!.gid} totalPages=${totalPageCount} source=RESTORED_FROM_BATCH_STATE`);
-      }
-    }
-
-    if (g) {
-      gallery = g;
-      currentGid = g.gid;
-      // Always re-capture openedAsLocal when any gallery opens (including same-gallery
-      // re-opens from reader) so a page switch (home → library) always reflects the
-      // correct context. get() avoids making detailOpenedAsLocal a reactive dependency
-      // of this effect (which would cause spurious re-runs).
-      openedAsLocal = get(detailOpenedAsLocal);
-      // Reset service queue for this gallery and register our write-back callback.
-      resetPageThumbs(g.gid);
-      setThumbReadyCallback((pageIdx, rawPath) => {
-        if (currentGid === g.gid && alive) {
-          pageThumbPaths[pageIdx] = rawPath;
+      if (g) {
+        const reopened = currentGid === g.gid;
+        gallery = g;
+        currentGid = g.gid;
+        openedAsLocal = get(detailOpenedAsLocal);
+        // Reuses the existing session when returning from the reader, so the
+        // pages and thumbnails are already there.
+        session = openGallerySession(
+          { gid: g.gid, token: g.token, title: g.title, file_count: g.file_count },
+          openedAsLocal,
+        );
+        if (!openedAsLocal && !reopened) loadMetadata(g.gid, g.token);
+        loadFavoriteStatus(g.gid);
+      } else {
+        gallery = null;
+        loadingMetadata = false;
+        // Opening the reader also closes the detail; the reader keeps using the
+        // session then. Otherwise nothing shows the gallery any more.
+        if (!get(readerGallery)) {
+          releaseGallerySession();
+          currentGid = null;
         }
-      });
-      // Recover any thumbnail paths already cached in the shared store (e.g. loaded
-      // by the reader while it was open for this same gallery) so we don't re-fetch.
-      // Use get() (non-reactive) so reading the store here doesn't make it a
-      // dependency of this effect.
-      const existingThumbs = get(detailPageThumbs);
-      if (existingThumbs && existingThumbs.gid === g.gid) {
-        pageThumbPaths = { ...existingThumbs.paths };
-      } else {
-        pageThumbPaths = {};
-        detailPageThumbs.set({ gid: g.gid, paths: {} });
       }
-      if (!sameGallery) {
-        pageEntries = {};
-      }
-      // Register active gallery for cancellation.
-      setActiveDetailGallery(g.gid).catch(() => {});
-      // Initialise the shared batch state for a new gallery open.
-      // On same-gallery re-open the existing store is kept as-is (already restored above).
-      if (!sameGallery) {
-        detailBatchState.set({
-          gid: g.gid,
-          token: g.token,
-          showkey: null,
-          pagesPerBatch: 20,
-          totalPageCount: 0,
-          fetchedDetailPages,   // the freshly-reset Set
-          pageEntries,          // the freshly-reset Record
-        });
-      }
-      if (openedAsLocal) {
-        // Opened from local library: fully offline. Load pages from DB only.
-        loadLocalPages(g.gid);
-      } else {
-        // Opened from home/search/favorites: fetch metadata and pages from ExHentai.
-        loadMetadata(g.gid, g.token);
-        // Fetch first batch of pages (p=0) — fetchBatch is a no-op if already fetched.
-        fetchBatch(g.gid, g.token, 0);
-      }
-      // Load favorite status from local DB (fast, no network).
-      loadFavoriteStatus(g.gid);
-    } else {
-      gallery = null;
-      currentGid = null;
-      setThumbReadyCallback(null);
-      // Don't reset pageEntries/totalPageCount here — the reader may still be open
-      // and holding references into the same objects. They'll be reset on next gallery open.
-      pageThumbPaths = {};
-      // Only wipe the shared caches if the reader is not currently open.
-      // When the detail closes because the reader opened, we must preserve both
-      // detailPageThumbs and detailBatchState so the reader can use them immediately.
-      // Use get() (non-reactive) to avoid making readerGallery a dependency
-      // of this effect, which would re-trigger it when the reader opens/closes.
-      if (!get(readerGallery)) {
-        detailPageThumbs.set(null);
-        detailBatchState.set(null);
-        // Cancel pending page thumbnail downloads only when the reader is not
-        // about to take ownership of the active gallery slot. If the reader is
-        // opening it will call setActiveDetailGallery(gid) and must not be
-        // overwritten by a trailing null from here.
-        setActiveDetailGallery(null).catch(() => {});
-      }
-      cleanupAll();
-    }
+    });
   });
-
-  function cleanupObservers() {
-    for (const obs of batchObservers) {
-      obs.disconnect();
-    }
-    batchObservers = [];
-  }
-
-  function cleanupAll() {
-    cleanupObservers();
-    fetchingDetailPages.clear();
-  }
 
   async function loadMetadata(gid: number, token: string) {
     loadingMetadata = true;
@@ -266,34 +132,6 @@
     }
   }
 
-  /** Load pages for a local gallery from DB and populate thumbnails from local file paths. */
-  async function loadLocalPages(gid: number) {
-    try {
-      const localPages = await getLocalGalleryPages(gid);
-      if (!alive || currentGid !== gid) return;
-      totalPageCount = localPages.length;
-      // Populate pageEntries with local image paths as thumb — no network needed.
-      for (const p of localPages) {
-        pageEntries[p.page_index] = {
-          page_index: p.page_index,
-          page_url: "",
-          image_path: p.file_path,
-          thumb_url: null,
-          imgkey: null,
-        };
-        // Use local file path directly as the page thumbnail.
-        pageThumbPaths[p.page_index] = p.file_path;
-      }
-      // Update shared batch state so reader can use the page data.
-      const bs = get(detailBatchState);
-      if (bs && bs.gid === gid) {
-        detailBatchState.set({ ...bs, totalPageCount: localPages.length });
-      }
-    } catch (err) {
-      console.error("Failed to load local pages:", err);
-    }
-  }
-
   function handleFavoriteClick() {
     showFavDialog = true;
   }
@@ -301,7 +139,6 @@
   async function handleDownload() {
     if (!gallery || downloading) return;
     downloading = true;
-    downloadMessage = "";
     try {
       const result = await submitDownloadQueue(
         [{ gid: gallery.gid, token: gallery.token }],
@@ -309,16 +146,14 @@
         undefined,
       );
       if (result.skipped_already_local > 0) {
-        downloadMessage = $t("detail.download_already_local");
+        toast($t("detail.download_already_local"));
       } else {
-        downloadMessage = $t("detail.download_queued");
+        toast($t("detail.download_queued"), { kind: "success" });
       }
     } catch (err) {
-      downloadMessage = String(err);
+      toast(String(err), { kind: "error" });
     } finally {
       downloading = false;
-      // Clear message after 3 seconds.
-      setTimeout(() => { downloadMessage = ""; }, 3000);
     }
   }
 
@@ -331,131 +166,38 @@
     favnote = newNote;
   }
 
-  async function fetchBatch(gid: number, token: string, detailPage: number) {
-    if (!alive || currentGid !== gid) return;
-    if (fetchedDetailPages.has(detailPage) || fetchingDetailPages.has(detailPage)) {
-      // Already fetched — re-enqueue any thumbnails not yet downloaded (e.g. on
-      // return from the reader). Deferred so this runs outside the $effect's reactive
-      // tracking window (pageEntries/$state reads must not become tracked dependencies).
-      // enqueuePageThumb deduplicates internally — safe to call unconditionally.
-      const start = detailPage * pagesPerBatch;
-      const end = start + pagesPerBatch;
-      setTimeout(() => {
-        if (!alive || currentGid !== gid) return;
-        for (let i = start; i < end; i++) {
-          if (i in pageEntries && !(i in pageThumbPaths)) {
-            enqueueThumbDownload(i);
-          }
-        }
-        setupSentinelObservers(gid, token);
-      }, 0);
-      return;
-    }
+  // ── Page grid: thumbnails are requested as cells scroll into view ─────────
 
-    fetchingDetailPages.add(detailPage);
+  let pageObserver: IntersectionObserver | null = null;
+  onDestroy(() => pageObserver?.disconnect());
 
-    try {
-      // Pass pagesPerBatch for p=1+ so backend can compute the correct base_index.
-      const ppb = detailPage === 0 ? undefined : pagesPerBatch;
-      const result = await getGalleryPagesBatch(gid, token, detailPage, ppb);
-      if (!alive || currentGid !== gid) return;
-
-      // After p=0, record how many pages ExHentai returned per detail page.
-      if (detailPage === 0 && result.pages.length > 0) {
-        pagesPerBatch = result.pages.length;
-        console.log(`[GalleryDetail] GALLERY_PAGES_PARSED: gid=${gid} pages_per_batch=${pagesPerBatch} total_pages=${result.total_pages}`);
-      }
-
-      // Store results.
-      for (const entry of result.pages) {
-        pageEntries[entry.page_index] = entry;
-      }
-      if (result.showkey && !showkey) {
-        showkey = result.showkey;
-      }
-      if (result.total_pages > totalPageCount) {
-        totalPageCount = result.total_pages;
-        console.log(`[GalleryDetail] TOTAL_PAGES_SET: gid=${gid} totalPages=${totalPageCount} source=FIRST_BATCH`);
-      }
-      fetchedDetailPages.add(detailPage);
-
-      // Mirror scalar updates into the shared batch state so GalleryReader sees them.
-      // The Set and Record are the SAME objects (mutated above in-place).
-      const bs = get(detailBatchState);
-      if (bs && bs.gid === gid) {
-        const needsUpdate =
-          bs.pagesPerBatch !== pagesPerBatch ||
-          bs.totalPageCount !== totalPageCount ||
-          (result.showkey && !bs.showkey);
-        if (needsUpdate) {
-          detailBatchState.set({ ...bs, pagesPerBatch, totalPageCount, showkey: showkey ?? bs.showkey });
-        }
-      }
-
-      // Start downloading thumbnails for this batch.
-      for (const entry of result.pages) {
-        enqueueThumbDownload(entry.page_index);
-      }
-
-      // Set up observers for all not-yet-fetched batches after a short tick
-      // so the DOM has rendered the new placeholder slots.
-      requestAnimationFrame(() => {
-        if (alive && currentGid === gid) {
-          setupSentinelObservers(gid, token);
-        }
-      });
-    } catch (err) {
-      // Cancelled or failed — ignore if navigated away.
-      if (currentGid === gid) {
-        console.error(`Failed to fetch batch p=${detailPage}:`, err);
-      }
-    } finally {
-      fetchingDetailPages.delete(detailPage);
-    }
-  }
-
-  function setupSentinelObservers(gid: number, token: string) {
-    // Clean up old observers.
-    cleanupObservers();
-
-    // For each unfetched detail page, observe every thumbnail in the batch.
-    // Any one becoming visible triggers the fetch — ensures the batch loads even
-    // if the user scrolls into the middle of an unfetched range.
-    const totalDetailPages = Math.ceil(totalPageCount / pagesPerBatch);
-    for (let dp = 0; dp < totalDetailPages; dp++) {
-      if (fetchedDetailPages.has(dp) || fetchingDetailPages.has(dp)) continue;
-
-      const start = dp * pagesPerBatch;
-      const end = Math.min(start + pagesPerBatch, totalPageCount);
-
-      const observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting && alive && currentGid === gid) {
-              observer.disconnect();
-              fetchBatch(gid, token, dp);
-            }
+  function getPageObserver(): IntersectionObserver {
+    if (!pageObserver) {
+      pageObserver = new IntersectionObserver(
+        (items) => {
+          const s = session;
+          if (!s) return;
+          for (const it of items) {
+            const idx = Number((it.target as HTMLElement).dataset.pageIdx);
+            if (it.isIntersecting) s.requestThumb(idx);
+            else s.dropThumb(idx);
           }
         },
-        { root: null, rootMargin: "400px", threshold: 0 }
+        { root: null, rootMargin: "400px 0px", threshold: 0 },
       );
-
-      let observed = 0;
-      for (let i = start; i < end; i++) {
-        const el = document.querySelector(`[data-page-sentinel="${i}"]`) as HTMLElement | null;
-        if (el) { observer.observe(el); observed++; }
-      }
-      if (observed === 0) { observer.disconnect(); continue; }
-
-      batchObservers.push(observer);
     }
+    return pageObserver;
   }
 
-  function enqueueThumbDownload(pageIdx: number) {
-    if (pageIdx in pageThumbPaths || currentGid === null) return;
-    const entry = pageEntries[pageIdx];
-    if (!entry?.thumb_url) return;
-    enqueuePageThumb(currentGid, pageIdx, entry.thumb_url);
+  function pageCell(node: HTMLElement, idx: number) {
+    node.dataset.pageIdx = String(idx);
+    const obs = getPageObserver();
+    obs.observe(node);
+    return {
+      destroy() {
+        obs.unobserve(node);
+      },
+    };
   }
 
   // Favorite state
@@ -470,9 +212,7 @@
   let imgSrc = $derived(
     !gallery ? "" :
     (openedAsLocal && !gallery.thumb_path)
-      ? (pageEntries[0]?.image_path ? convertFileSrc(pageEntries[0].image_path)
-          : pageThumbPaths[0] ? convertFileSrc(pageThumbPaths[0])
-          : thumbSrc(gallery.thumb_path, gallery.thumb_url))
+      ? (session?.thumbs.get(0) ?? thumbSrc(gallery.thumb_path, gallery.thumb_url))
       : thumbSrc(gallery.thumb_path, gallery.thumb_url)
   );
   let catColor = $derived(gallery ? categoryColor(gallery.category) : "#9e9e9e");
@@ -482,15 +222,11 @@
       ? new Date(gallery.posted * 1000).toLocaleDateString()
       : ""
   );
-  let stars = $derived(gallery ? "\u2605".repeat(Math.round(gallery.rating)) : "");
 
-  // Generate page index array for rendering (0..totalPageCount-1).
-  let pageIndices = $derived(
-    totalPageCount > 0 ? Array.from({ length: totalPageCount }, (_, i) => i) : []
-  );
+  let totalPageCount = $derived(session?.totalPages ?? 0);
 
   // Group tags by namespace.
-  let tagGroups = $derived(() => {
+  let tagGroups = $derived.by(() => {
     if (!gallery) return [];
     const groups = new Map<string, string[]>();
     for (const tag of gallery.tags) {
@@ -520,121 +256,63 @@
     setDetailPreviewSize(val).catch(() => {});
   }
 
-  /** Build a GalleryPages object for the reader.
-   *  Always uses totalPageCount as total_pages (the truth from HTML).
-   *  Fills loaded entries from pageEntries; unloaded slots get empty stubs so the
-   *  reader knows every page exists and can fetch their batch on demand. */
-  function buildReaderPages(startPage: number) {
-    if (!gallery) return null;
-    // totalPageCount from the HTML parse is authoritative.
-    // Prefer detailBatchState first (most up-to-date, survives same-galaxy re-open),
-    // then local variable (in case store was just set), then file_count fallback.
-    const bs = get(detailBatchState);
-    const bsCount = (bs?.gid === gallery.gid ? bs.totalPageCount : 0) ?? 0;
-    const count = bsCount || totalPageCount || gallery.file_count || 0;
-    console.log(`[GalleryDetail] TOTAL_PAGES_SET: gid=${gallery.gid} totalPages=${count} source=BUILD_READER_PAGES (local=${totalPageCount} bs=${bsCount} file_count=${gallery.file_count})`);
-    const dense: GalleryPageEntry[] = [];
-    for (let i = 0; i < count; i++) {
-      dense.push(pageEntries[i] ?? {
-        page_index: i,
-        page_url: "",
-        image_path: null,
-        thumb_url: null,
-        imgkey: null,
-      });
-    }
-    return {
-      gid: gallery.gid,
-      token: gallery.token,
-      title: gallery.title,
-      pages: dense,
-      total_pages: count,
-      showkey,
-    };
-  }
-
-  async function buildLocalReaderPages() {
-    if (!gallery) return null;
-    const localPages = await getLocalGalleryPages(gallery.gid);
-    const dense: GalleryPageEntry[] = localPages.map((p) => ({
-      page_index: p.page_index,
-      page_url: "",
-      image_path: p.file_path,
-      thumb_url: null,
-      imgkey: null,
-    }));
-    return {
-      gid: gallery.gid,
-      token: gallery.token,
-      title: gallery.title,
-      pages: dense,
-      total_pages: dense.length,
-      showkey: null,
-    };
-  }
-
-  async function handleRead() {
-    if (!gallery || loading) return;
+  /** Open the reader at `startPage` (or at the saved progress when omitted). */
+  async function openReader(startPage?: number) {
+    if (!gallery || !session || loading) return;
     loading = true;
     try {
-      let startPage = 0;
-      const progress = await getReadProgress(gallery.gid);
-      if (progress && !progress.is_completed) {
-        startPage = progress.last_page_read;
+      let page = startPage ?? 0;
+      if (startPage === undefined) {
+        const progress = await getReadProgress(gallery.gid).catch(() => null);
+        if (progress && !progress.is_completed) page = progress.last_page_read;
       }
-      const pages = openedAsLocal
-        ? await buildLocalReaderPages()
-        : buildReaderPages(startPage);
-      if (!pages) return;
-      const now = Math.floor(Date.now() / 1000);
-      const sessionId = await startReadingSession(gallery.gid, now);
+      const sessionId = await startReadingSession(gallery.gid, Math.floor(Date.now() / 1000));
       $readerSessionId = sessionId;
-      $readerPage = startPage;
+      $readerPage = Math.max(0, Math.min(page, Math.max(0, session.totalPages - 1)));
       $readerSourceGallery = gallery;
-      $readerGallery = pages;
+      $readerGallery = {
+        gid: gallery.gid,
+        token: gallery.token,
+        title: gallery.title,
+        pages: [],
+        total_pages: session.totalPages,
+        showkey: session.showkey,
+      };
       $detailGallery = null;
     } catch (err) {
       console.error("Failed to open reader:", err);
+      toast(String(err), { kind: "error" });
     } finally {
       loading = false;
     }
   }
 
-  async function handleOpenPage(pageIdx: number) {
-    if (!gallery || loading) return;
-    loading = true;
-    try {
-      const pages = openedAsLocal
-        ? await buildLocalReaderPages()
-        : buildReaderPages(pageIdx);
-      if (!pages) return;
-      const now = Math.floor(Date.now() / 1000);
-      const sessionId = await startReadingSession(gallery.gid, now);
-      $readerSessionId = sessionId;
-      $readerPage = pageIdx;
-      $readerSourceGallery = gallery;
-      $readerGallery = pages;
-      $detailGallery = null;
-    } catch (err) {
-      console.error("Failed to open reader at page:", err);
-    } finally {
-      loading = false;
-    }
+  function handleRead() {
+    openReader();
+  }
+
+  function handleOpenPage(pageIdx: number) {
+    openReader(pageIdx);
   }
 
   async function handleDeleteLocal() {
     if (!gallery) return;
-    const confirmed = confirm($t("detail.delete_local_confirm"));
+    const confirmed = await confirmDialog({
+      title: $t("detail.delete_local"),
+      message: $t("detail.delete_local_confirm"),
+      confirmLabel: $t("detail.delete_local"),
+      danger: true,
+    });
     if (!confirmed) return;
     downloading = true;
-    downloadMessage = "";
     try {
       await deleteLocalGallery(gallery.gid);
       // Signal library page to refresh before closing.
       $libraryRefreshTick += 1;
       $detailGallery = null;
+      toast($t("detail.deleted_local"), { kind: "success" });
     } catch (err) {
-      downloadMessage = String(err);
+      toast(String(err), { kind: "error" });
       downloading = false;
     }
   }
@@ -642,26 +320,18 @@
   async function handleSync() {
     if (!gallery || downloading) return;
     if (!gallery.origin || !gallery.remote_gid) {
-      alert($t("detail.sync_local_no_origin"));
+      toast($t("detail.sync_local_no_origin"), { kind: "error" });
       return;
     }
     downloading = true;
-    downloadMessage = "";
     try {
       await syncLocalGallery(gallery.gid);
-      downloadMessage = $t("detail.sync_local");
+      toast($t("detail.sync_local"), { kind: "success" });
     } catch (err) {
-      downloadMessage = String(err);
+      toast(String(err), { kind: "error" });
     } finally {
       downloading = false;
-      setTimeout(() => { downloadMessage = ""; }, 3000);
     }
-  }
-
-  function pageThumbSrc(pageIdx: number): string | null {
-    const localPath = pageThumbPaths[pageIdx];
-    if (localPath) return convertFileSrc(localPath);
-    return null;
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -782,7 +452,7 @@
         {/if}
         <div class="meta-item">
           <span class="meta-label">{$t("detail.rating_count")}</span>
-          <span class="meta-value">{stars} {gallery.rating.toFixed(1)}</span>
+          <span class="meta-value rating-value"><StarRating value={gallery.rating} size={13} /> {gallery.rating.toFixed(1)}</span>
         </div>
         {#if date}
           <div class="meta-item">
@@ -852,16 +522,13 @@
           {/if}
         {/if}
       </div>
-      {#if downloadMessage}
-        <p class="download-msg">{downloadMessage}</p>
-      {/if}
 
       <!-- Tags section -->
-      {#if tagGroups().length > 0}
+      {#if tagGroups.length > 0}
         <div class="tags-section">
           <h3>{$t("detail.tags")}</h3>
           <div class="tag-groups">
-            {#each tagGroups() as group}
+            {#each tagGroups as group}
               <div class="tag-group">
                 <span class="tag-namespace">{group.namespace}:</span>
                 <div class="tag-names">
@@ -875,49 +542,42 @@
         </div>
       {/if}
 
-      <!-- Page preview thumbnails — lazy loaded by batch via IntersectionObserver -->
-      {#if pageIndices.length > 0}
+      <!-- Page previews: thumbnails load as their cells scroll into view -->
+      {#if session}
         <div class="pages-section">
           <h3>{$t("detail.page_count")} ({totalPageCount})</h3>
-          <div
-            class="pages-grid"
-            style="grid-template-columns: repeat(auto-fill, minmax({previewSize}px, 1fr));"
-          >
-            {#each pageIndices as idx (idx)}
-              <button
-                class="page-thumb-wrapper"
-                data-page-sentinel={idx}
-                onclick={() => handleOpenPage(idx)}
-              >
-                <div class="page-thumb" style="height:{Math.round(previewSize * 1.5)}px;">
-                  {#if pageThumbSrc(idx)}
-                    <img src={pageThumbSrc(idx)} alt="Page {idx + 1}" loading="lazy" />
-                  {:else if idx in pageEntries}
-                    <div class="page-thumb-skeleton">
-                      <span class="page-thumb-skeleton-num">{idx + 1}</span>
-                    </div>
-                  {:else}
-                    <div class="page-placeholder">{idx + 1}</div>
-                  {/if}
-                </div>
-                <span class="page-num-label">{idx + 1}</span>
-              </button>
-            {/each}
-          </div>
-        </div>
-      {:else if gallery}
-        <div class="pages-section">
-          <h3>{$t("detail.page_count")}</h3>
-          <div
-            class="pages-grid"
-            style="grid-template-columns: repeat(auto-fill, minmax({previewSize}px, 1fr));"
-          >
-            {#each Array(gallery?.file_count || 10) as _, idx}
-              <div class="page-thumb-skeleton-item" style="height:{Math.round(previewSize * 1.5)}px;">
-                <span class="page-thumb-skeleton-num">{idx + 1}</span>
-              </div>
-            {/each}
-          </div>
+          {#if session.error && !session.ready}
+            <div class="pages-error">
+              <span>{$t("detail.pages_failed")}</span>
+              <button class="action-btn" onclick={() => session?.retry()}>{$t("reader.retry")}</button>
+            </div>
+          {:else}
+            <div
+              class="pages-grid"
+              style="grid-template-columns: repeat(auto-fill, minmax({previewSize}px, 1fr));"
+            >
+              {#each { length: totalPageCount } as _, idx (idx)}
+                {@const src = session.thumbs.get(idx)}
+                <button
+                  class="page-thumb-wrapper"
+                  use:pageCell={idx}
+                  onclick={() => handleOpenPage(idx)}
+                  aria-label={$t("detail.open_page", { page: idx + 1 })}
+                >
+                  <div class="page-thumb" style="height:{Math.round(previewSize * 1.5)}px;">
+                    {#if src}
+                      <img {src} alt="" decoding="async" draggable="false" use:fadeIn />
+                    {:else}
+                      <div class="page-thumb-skeleton">
+                        <span class="page-thumb-skeleton-num">{idx + 1}</span>
+                      </div>
+                    {/if}
+                  </div>
+                  <span class="page-num-label">{idx + 1}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -1034,11 +694,6 @@
     transition: all 0.15s;
   }
 
-  .expand-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .back-btn {
     display: flex;
     align-items: center;
@@ -1051,11 +706,6 @@
     font-size: 0.8rem;
     cursor: pointer;
     transition: all 0.15s;
-  }
-
-  .back-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .detail-body {
@@ -1221,12 +871,6 @@
     white-space: nowrap;
   }
 
-  .action-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-    box-shadow: var(--shadow-sm);
-  }
-
   .action-btn:disabled {
     opacity: 0.35;
     cursor: not-allowed;
@@ -1236,10 +880,6 @@
     background: var(--accent);
     color: #fff;
     border-color: var(--accent);
-  }
-
-  .action-btn.primary:hover:not(:disabled) {
-    background: var(--accent-hover);
   }
 
   .action-btn.favorited {
@@ -1258,16 +898,22 @@
     border-color: var(--red, #e05252);
   }
 
-  .action-btn.danger:hover:not(:disabled) {
-    background: var(--red, #e05252);
-    color: #fff;
+  .rating-value {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
-  .download-msg {
-    margin: 4px 0 0;
-    font-size: 0.72rem;
-    color: var(--green);
-    padding: 0 2px;
+  .pages-error {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+    border-radius: var(--radius-md);
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-border);
+    color: var(--text-secondary);
+    font-size: 13px;
   }
 
   .tags-section h3 {
@@ -1316,11 +962,6 @@
     transition: background 0.15s, color 0.15s;
   }
 
-  .tag-chip:hover {
-    background: var(--accent);
-    color: #fff;
-  }
-
   /* -- Page preview thumbnails -- */
 
   .pages-section h3 {
@@ -1357,21 +998,11 @@
     transition: border-color 0.15s;
   }
 
-  .page-thumb-wrapper:hover .page-thumb {
-    border-color: var(--accent);
-  }
-
   .page-thumb img {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
-    animation: fadeIn 0.2s ease;
-  }
-
-  @keyframes fadeIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
   }
 
   .page-thumb-skeleton {
@@ -1391,16 +1022,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .page-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.72rem;
-    color: var(--text-muted);
-  }
-
   .page-num-label {
     font-size: 0.72rem;
     color: var(--text-muted);
@@ -1416,5 +1037,37 @@
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .expand-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .back-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .action-btn:not(.active-dl):hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-sm);
+    }
+    .action-btn.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    .action-btn.danger:hover:not(:disabled) {
+      background: var(--red, #e05252);
+      color: #fff;
+    }
+    .tag-chip:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+    .page-thumb-wrapper:hover .page-thumb {
+      border-color: var(--accent);
+    }
   }
 </style>

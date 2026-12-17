@@ -297,12 +297,15 @@
     z-index: 300;
     /* Always show expanded (not icon rail) inside the drawer */
     transform: translateX(-100%);
-    transition: transform 0.25s ease, width 0.2s ease, min-width 0.2s ease;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.18);
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0s linear 0.25s, width 0.2s ease, min-width 0.2s ease;
   }
 
   .sidebar.drawer.drawer-open {
     transform: translateX(0);
+    visibility: visible;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.18);
+    transition: transform 0.25s ease, visibility 0s, width 0.2s ease, min-width 0.2s ease;
   }
 
   /* ── Collapsed strip ────────────────────────────────── */
@@ -332,11 +335,6 @@
     flex-shrink: 0;
   }
 
-  .collapse-toggle:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .icon-btn {
     width: 40px;
     height: 40px;
@@ -349,11 +347,6 @@
     align-items: center;
     justify-content: center;
     transition: background 0.15s, color 0.15s;
-  }
-
-  .icon-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .icon-btn.active {
@@ -492,11 +485,6 @@
     width: 100%;
   }
 
-  .nav-item:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .nav-item.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -523,5 +511,22 @@
     padding: 8px 12px 16px;
     border-top: 1px solid var(--border);
     flex-shrink: 0;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .collapse-toggle:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .icon-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .nav-item:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 </style>

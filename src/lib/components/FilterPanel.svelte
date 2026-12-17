@@ -432,11 +432,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .dir-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .dir-btn.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -494,11 +489,6 @@
     font-size: 0.73rem;
     cursor: pointer;
     transition: background 0.1s, color 0.1s, border-color 0.1s;
-  }
-
-  .preset-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .preset-btn.active {
@@ -566,10 +556,6 @@
     transition: background 0.15s, color 0.15s;
   }
 
-  .btn-sort:hover {
-    background: var(--accent-subtle);
-  }
-
   .btn-primary {
     flex: 1;
     padding: 0.45rem 0;
@@ -583,10 +569,6 @@
     transition: background 0.15s;
   }
 
-  .btn-primary:hover {
-    background: var(--accent-hover);
-  }
-
   .btn-ghost {
     padding: 0.45rem 0.85rem;
     border-radius: var(--radius-sm);
@@ -598,7 +580,25 @@
     transition: all 0.15s;
   }
 
-  .btn-ghost:hover {
-    background: var(--bg-hover);
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .dir-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .preset-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .btn-sort:hover {
+      background: var(--accent-subtle);
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+    .btn-ghost:hover {
+      background: var(--bg-hover);
+    }
   }
 </style>

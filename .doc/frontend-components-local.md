@@ -51,9 +51,8 @@
 - Added "Edit metadata" button in action row; visible only when `gallery.is_local === 1`
 - Opens `LocalMetadataEditor` as a full-screen overlay (z-1000)
 - Download button replaced by "Delete" button (danger style) when `gallery.is_local === 1`
-  - Delete: calls `deleteLocalGallery(gid)`, removes from DB + disk, closes detail panel
-- Read button: for local galleries (`is_local === 1`) loads pages from `getLocalGalleryPages` (with `image_path` set) instead of fetching from ExHentai. Reader uses `image_path` directly (no network).
-- `buildLocalReaderPages()`: maps `LocalPage[]` to `GalleryPageEntry[]` with `image_path=filePath`, `page_url=""`
+  - Delete: asks with `confirmDialog()`, then calls `deleteLocalGallery(gid)`, removes from DB + disk, closes detail panel and shows a toast
+- Read button: for local galleries (`is_local === 1`) the shared `GallerySession` is opened in local mode and loads pages from `getLocalGalleryPages` instead of fetching from ExHentai. The reader shows the local files directly (no network).
 
 ## SettingsPage.svelte (updated — storage section)
 - Added read cache slider (min=128, max=4096, step=64, unit MB) bound to `readCacheMaxMb`

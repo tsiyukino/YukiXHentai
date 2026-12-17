@@ -179,10 +179,6 @@
     transition: color 0.15s;
   }
 
-  .input-clear:hover {
-    color: var(--text-primary);
-  }
-
   .tag-dropdown {
     position: absolute;
     top: 100%;
@@ -214,11 +210,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .tag-suggestion-name:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .tag-suggestion-exclude {
     padding: 0 0.6rem;
     background: none;
@@ -228,11 +219,6 @@
     font-size: 1rem;
     cursor: pointer;
     transition: background 0.1s, color 0.1s;
-  }
-
-  .tag-suggestion-exclude:hover {
-    background: rgba(var(--red-rgb, 200, 50, 50), 0.1);
-    color: var(--red);
   }
 
   .tag-chips {
@@ -278,8 +264,6 @@
     transition: opacity 0.1s;
   }
 
-  .tag-chip-mode:hover { opacity: 1; }
-
   .tag-chip-label {
     user-select: none;
   }
@@ -296,9 +280,29 @@
     transition: opacity 0.1s;
   }
 
-  .tag-chip-remove:hover { opacity: 1; }
-
   .tag-ns {
     opacity: 0.65;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .input-clear:hover {
+      color: var(--text-primary);
+    }
+    .tag-suggestion-name:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .tag-suggestion-exclude:hover {
+      background: rgba(var(--red-rgb, 200, 50, 50), 0.1);
+      color: var(--red);
+    }
+    .tag-chip-mode:hover {
+   opacity: 1; 
+    }
+    .tag-chip-remove:hover {
+   opacity: 1; 
+    }
   }
 </style>

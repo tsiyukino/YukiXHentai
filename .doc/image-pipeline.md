@@ -101,7 +101,7 @@
 - **Why it matters:** Rebuilding the client per-call meant every batch started 6 cold TLS connections simultaneously, causing timeouts even though the URLs are publicly accessible.
 
 ## Page thumbnail concurrency
-- Frontend fires up to **6 concurrent** `get_page_thumbnail` requests per batch via `pageThumbs.ts` service.
+- Frontend fires up to **6 concurrent** `get_page_thumbnail` requests through `GallerySession.requestThumb` (newest request first; cells scrolled out of view are dropped).
 - Concurrency capped at 6 to match JHentai/EhViewer safe limit for `ehgt.org`.
 - Full-size reader images remain at 3 concurrent (ImageDownloadQueue semaphore).
 
@@ -171,28 +171,24 @@
 - Local galleries (is_local=1) bypass all network-based image pipelines entirely.
 - **Gallery folder naming:** `{library_dir}/{gid}/` — folder name is the numeric gid only. No title component. Unicode/Japanese titles in path components break asset URLs in the Tauri webview, so only ASCII-safe numeric gids are used.
 - **Gallery cover thumbnail (card/detail header):** On queue download, `local_queue.rs` downloads `meta.thumb_url` (the ExHentai gallery thumbnail from gdata) via `http::download_thumbnail` and saves it as `{gallery_folder}/cover_thumb.{ext}`. This path is stored as `galleries.thumb_path`. Fallback to first downloaded page image if thumbnail URL is empty or download fails. Import (`confirm_import_local_folder`) uses the first copied image as fallback (no remote URL available).
-- **Detail page page-preview thumbnails:** `loadLocalPages()` in `GalleryDetail.svelte` fetches all pages via `get_local_gallery_pages(gid)`, sets `pageThumbPaths[idx] = filePath` (raw local path) for display, and sets `pageEntries[idx].image_path = filePath` in shared `detailBatchState`. All state updates happen in the same synchronous loop, so the page preview grid renders with thumbnails immediately when `totalPageCount` is first set.
-- **Reader full-size images:** `buildLocalReaderPages()` builds `GalleryPages` with `image_path` set for every page. `loadImage()` short-circuits to `convertFileSrc(entry.image_path)` — no network calls.
-- **Reader preview strip thumbnails:** `enqueueThumb()` checks `entry.image_path` as fallback when `entry.thumb_url` is null — sets `thumbPaths[pageIdx] = convertFileSrc(entry.image_path)` directly without any IPC or network call.
-- **No network fetching in strip batch loading:** `_fetchStripBatchImpl` skips calling `getGalleryPagesBatch` for local galleries — detected by `gallery.pages[0].image_path && !gallery.pages[0].page_url`.
+- **Detail page page-preview thumbnails:** A local `GallerySession` loads every page via `get_local_gallery_pages(gid)` and fills `entries`, `thumbs` and `images` with `convertFileSrc(filePath)` in one pass, so the page grid renders complete immediately.
+- **Reader full-size images:** Already present in the local session's `images`; `loadImage()` returns at once — no network calls.
+- **No network fetching:** A local session never calls `get_gallery_pages_batch` or `get_page_thumbnail`.
 
 ## Detail page lazy batch loading
 - Frontend calls `get_gallery_pages_batch(gid, token, detailPage, pagesPerBatch?)` on demand as user scrolls.
 - Each call fetches one ExH detail page (p=N, 20 or 40 entries depending on site settings).
 - After p=0 responds, frontend records `pagesPerBatch = result.pages.length` and passes it to all subsequent calls.
 - Backend uses `pagesPerBatch` to compute correct `base_index = detailPage * pagesPerBatch` for page index assignment.
-- Each batch gets one IntersectionObserver watching all thumbnails in that batch range — any thumbnail entering view (not just the first) triggers the next fetch.
+- A single IntersectionObserver watches every page cell; a visible cell whose batch is not loaded triggers that batch's fetch (deduplicated in `GallerySession.ensureBatch`).
 - Pages are stored in DB incrementally via upsert (not bulk replace).
 - On navigation away: `setActiveDetailGallery(null)` cancels all in-flight batch fetches and thumbnail downloads.
-- `get_gallery_pages` (fetch-all) is NOT used when opening the reader — reader receives stubs for unloaded pages and fetches batches on demand.
+- `get_gallery_pages` (fetch-all) is NOT used when opening the reader — the reader shares the detail page's `GallerySession` and fetches missing batches on demand.
 
-## Reader batch loading (preview strip)
-- `GalleryReader` receives a `GalleryPages` with `total_pages = N` (truth from HTML parse, stored in `detailBatchState.totalPageCount`) and `pages[]` where unloaded entries are stubs (`{page_url:"", thumb_url:null, ...}`). DB-sourced entries may also have `page_url` set but `thumb_url: null` (stored before thumbnail was downloaded). `enqueueThumb` merges from `detailBatchState.pageEntries` when the slot is missing `page_url` OR `thumb_url` — the wider check ensures `detailBatchState`'s richer entry fills partial slots.
-- `detailBatchState` store carries `{ gid, token, showkey, pagesPerBatch, totalPageCount, fetchedDetailPages: Set, pageEntries: Record }` — same references as the detail page's local state, mutated in-place.
-- `totalPageCount` is set once in `fetchBatch` from `result.total_pages` (HTML parse). Never recalculated. Stored in `detailBatchState.totalPageCount` so both components agree on the count across sessions.
-- Reader sets up IntersectionObservers on `data-strip-sentinel` attributes ONLY when `showControls=true` and `stripEl` is bound (strip is in the DOM). Each batch gets one observer watching all thumbnails in `[dp*ppb, dp*ppb+ppb)` via `stripEl.querySelector(...)` with `root: stripEl, rootMargin: "0px 600px 0px 600px"`.
-- When any thumbnail in batch dp enters view, `fetchStripBatch(gid, dp)` is called — mirrors `fetchBatch` in GalleryDetail.
-- Fetched entries written into `gallery.pages[idx]` (reader's local state) and `detailBatchState.pageEntries` (shared). `fetchedDetailPages.add(dp)` marks the batch done for both sides.
-- If the detail page has already fetched a batch while the reader is open, the reader skips re-fetching and calls `syncBatchStateToGallery` to merge known entries.
-- On close to detail page: `detailBatchState` is preserved; detail's open effect detects same-gallery by `detailBatchState.gid === g.gid` and restores `totalPageCount`/`fetchedDetailPages`/`pageEntries` from store.
-- On close to home/search (no source gallery): `setActiveDetailGallery(null)` + `detailBatchState.set(null)` cancel everything.
+## Reader batch loading (shared session)
+- `GalleryDetail` and `GalleryReader` share one `GallerySession` (`stores/gallerySession.svelte.ts`) per gallery. It owns the page entries, thumbnails and full-size images, so neither view fetches what the other already loaded.
+- `totalPages` starts at the listing's file count and is replaced by the detail page's own count from the first batch. Loaded entries never change it.
+- The reader's preview strip requests thumbnails through `session.requestThumb(idx)`, which first awaits `ensureBatch(floor(idx / pagesPerBatch))` when the entry is missing.
+- `session.loadImage(idx)` likewise fetches the page's batch first if needed, then calls `get_gallery_image`. Downloads that the backend cancels (focus moved away) are not reported as errors.
+- `session.focus(idx)` calls `set_reader_focus(gid, idx)`: the backend queue serves the current page first, then forward neighbours, and drops queued pages more than 12 pages away.
+- On reader close: `endReading()` cancels queued image downloads and clears the focus. On closing the detail without the reader: `pause()` calls `set_active_detail_gallery(null)`, cancelling batch and thumbnail fetches.

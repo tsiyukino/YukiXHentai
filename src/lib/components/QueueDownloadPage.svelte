@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+  import { confirmDialog } from "$lib/stores/dialog";
   import { t } from "$lib/i18n";
-  import { invoke } from "@tauri-apps/api/core";
   import {
     parseDownloadQueueJson,
     resolveGalleryToken,
@@ -75,9 +76,14 @@
 
   async function handlePickJson() {
     try {
-      const filePath = await invoke<string | null>("pick_file_dialog", {
+      // There is no "pick_file_dialog" command: this button always failed.
+      // Use the dialog plugin like the other pickers do.
+      const picked = await openFileDialog({
+        multiple: false,
+        directory: false,
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
+      const filePath = typeof picked === "string" ? picked : null;
       if (!filePath) return;
       const parsed = await parseDownloadQueueJson(filePath);
       entries = parsed.map((e): UIEntry => ({
@@ -147,10 +153,10 @@
     submitError = null;
   }
 
-  function handleClose() {
+  async function handleClose() {
     const readyCount = entries.filter((e) => e.status === "ready").length;
     if (readyCount > 0 && !submitMessage) {
-      if (!confirm($t("queue.close_confirm"))) return;
+      if (!(await confirmDialog({ title: $t("queue.close_confirm") }))) return;
     }
     onClose();
   }
@@ -356,11 +362,6 @@
     transition: color 0.15s, background 0.15s;
   }
 
-  .close-btn:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-  }
-
   /* ── Body ────────────────────────────────────────── */
 
   .overlay-body {
@@ -394,10 +395,6 @@
     border-bottom: 2px solid transparent;
     margin-bottom: -1px;
     transition: color 0.12s, border-color 0.12s;
-  }
-
-  .tab-btn:hover {
-    color: var(--text-primary);
   }
 
   .tab-btn.active {
@@ -601,7 +598,6 @@
     white-space: nowrap;
   }
 
-  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
   .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
   .btn-outline {
@@ -619,11 +615,6 @@
     gap: 6px;
   }
 
-  .btn-outline:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .btn-outline:disabled { opacity: 0.4; cursor: not-allowed; }
 
   .btn-secondary {
@@ -639,8 +630,26 @@
     margin-left: auto;
   }
 
-  .btn-secondary:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .close-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+    .tab-btn:not(.active):hover {
+      color: var(--text-primary);
+    }
+    .btn-primary:hover:not(:disabled) {
+   background: var(--accent-hover); 
+    }
+    .btn-outline:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .btn-secondary:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 </style>

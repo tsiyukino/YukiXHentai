@@ -1,25 +1,77 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import { t } from "$lib/i18n";
-  import { getReadingHistory } from "$lib/api/reader";
-  import type { ReadingSession } from "$lib/api/reader";
+  import { getReadingHistory, getReadProgressBatch } from "$lib/api/reader";
+  import type { ReadingSession, ReadProgress } from "$lib/api/reader";
+  import { getGalleriesByGids, onThumbnailsReadyBatched, type Gallery } from "$lib/api/galleries";
+  import { detailGallery, detailOpenedAsLocal } from "$lib/stores/detail";
+  import { thumbSrc } from "$lib/utils/thumb";
+  import { categoryColor } from "$lib/utils/category";
+  import { createThumbRequester } from "$lib/utils/thumbRequests";
+  import { fadeIn } from "$lib/utils/fadeIn";
+
+  /** One gallery read on one day (sessions of the same gallery that day merged). */
+  interface Entry {
+    key: string;
+    gid: number;
+    lastOpened: number;
+    pagesRead: number;
+    seconds: number;
+  }
 
   let sessions = $state<ReadingSession[]>([]);
+  let galleries = $state<Map<number, Gallery>>(new Map());
+  let progress = $state<Map<number, ReadProgress>>(new Map());
   let loading = $state(true);
   let hasMore = $state(true);
+  const PAGE_SIZE = 60;
 
-  const PAGE_SIZE = 30;
+  const thumbs = createThumbRequester({
+    hasThumb: (gid) => !!galleries.get(gid)?.thumb_path,
+  });
+  let unlistenThumbs: (() => void) | null = null;
 
   onMount(async () => {
-    await loadHistory();
+    unlistenThumbs = await onThumbnailsReadyBatched((paths) => {
+      let changed = false;
+      const next = new Map(galleries);
+      for (const [gid, path] of paths) {
+        const g = next.get(gid);
+        if (g && g.thumb_path !== path) {
+          next.set(gid, { ...g, thumb_path: path });
+          changed = true;
+        }
+      }
+      if (changed) galleries = next;
+    });
+    await load(0);
   });
 
-  async function loadHistory() {
+  onDestroy(() => {
+    unlistenThumbs?.();
+    thumbs.dispose();
+  });
+
+  async function load(offset: number) {
     loading = true;
     try {
-      const result = await getReadingHistory(PAGE_SIZE, 0);
-      sessions = result;
-      hasMore = result.length >= PAGE_SIZE;
+      const page = await getReadingHistory(PAGE_SIZE, offset);
+      sessions = offset === 0 ? page : [...sessions, ...page];
+      hasMore = page.length >= PAGE_SIZE;
+      const missing = [...new Set(page.map((s) => s.gid))].filter((gid) => !galleries.has(gid));
+      if (missing.length > 0) {
+        const [found, prog] = await Promise.all([
+          getGalleriesByGids(missing).catch(() => [] as Gallery[]),
+          getReadProgressBatch(missing).catch(() => [] as ReadProgress[]),
+        ]);
+        const g = new Map(galleries);
+        for (const x of found) g.set(x.gid, x);
+        galleries = g;
+        const p = new Map(progress);
+        for (const x of prog) p.set(x.gid, x);
+        progress = p;
+        thumbs.want(found.filter((x) => !x.thumb_path && x.thumb_url).map((x) => x.gid));
+      }
     } catch (err) {
       console.error("Failed to load history:", err);
     } finally {
@@ -27,31 +79,65 @@
     }
   }
 
-  async function loadMore() {
-    if (!hasMore || loading) return;
-    loading = true;
-    try {
-      const result = await getReadingHistory(PAGE_SIZE, sessions.length);
-      sessions = [...sessions, ...result];
-      hasMore = result.length >= PAGE_SIZE;
-    } catch (err) {
-      console.error("Failed to load more history:", err);
-    } finally {
-      loading = false;
+  function dayKey(ts: number): string {
+    const d = new Date(ts * 1000);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }
+
+  function dayLabel(ts: number): string {
+    const d = new Date(ts * 1000);
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+    if (dayKey(ts) === dayKey(today.getTime() / 1000)) return $t("history_page.today");
+    if (dayKey(ts) === dayKey(yesterday.getTime() / 1000)) return $t("history_page.yesterday");
+    return d.toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" });
+  }
+
+  /** Sessions grouped by day, one entry per gallery per day, newest first. */
+  let groups = $derived.by(() => {
+    const out: { label: string; entries: Entry[] }[] = [];
+    const byDay = new Map<string, { label: string; entries: Map<number, Entry> }>();
+    for (const s of sessions) {
+      const k = dayKey(s.opened_at);
+      let day = byDay.get(k);
+      if (!day) {
+        day = { label: dayLabel(s.opened_at), entries: new Map() };
+        byDay.set(k, day);
+        out.push({ label: day.label, entries: [] });
+      }
+      const seconds = s.closed_at ? Math.max(0, s.closed_at - s.opened_at) : 0;
+      const e = day.entries.get(s.gid);
+      if (e) {
+        e.pagesRead += s.pages_read;
+        e.seconds += seconds;
+        e.lastOpened = Math.max(e.lastOpened, s.opened_at);
+      } else {
+        day.entries.set(s.gid, { key: `${k}-${s.gid}`, gid: s.gid, lastOpened: s.opened_at, pagesRead: s.pages_read, seconds });
+      }
     }
+    let i = 0;
+    for (const day of byDay.values()) out[i++].entries = [...day.entries.values()];
+    return out;
+  });
+
+  function formatTime(ts: number): string {
+    return new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   }
 
-  function formatDate(timestamp: number): string {
-    return new Date(timestamp * 1000).toLocaleString();
-  }
-
-  function formatDuration(session: ReadingSession): string {
-    if (!session.closed_at) return "—";
-    const secs = session.closed_at - session.opened_at;
+  function formatDuration(secs: number): string {
     const mins = Math.floor(secs / 60);
+    if (secs <= 0) return "";
     if (mins < 1) return "<1m";
     if (mins < 60) return `${mins}m`;
     return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  }
+
+  function open(gid: number) {
+    const g = galleries.get(gid);
+    if (!g) return;
+    $detailOpenedAsLocal = false;
+    $detailGallery = g;
   }
 </script>
 
@@ -60,7 +146,16 @@
     <h2>{$t("history_page.title")}</h2>
   </div>
 
-  {#if sessions.length === 0 && !loading}
+  {#if sessions.length === 0 && loading}
+    <div class="history-list">
+      {#each { length: 6 } as _, i (i)}
+        <div class="row skeleton">
+          <div class="cover"></div>
+          <div class="lines"><div class="line w60"></div><div class="line w30"></div></div>
+        </div>
+      {/each}
+    </div>
+  {:else if sessions.length === 0}
     <div class="empty">
       <div class="empty-icon">
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -69,22 +164,41 @@
     </div>
   {:else}
     <div class="history-list">
-      {#each sessions as session}
-        <div class="history-item">
-          <div class="item-left">
-            <span class="gid">GID: {session.gid}</span>
-            <span class="date">{formatDate(session.opened_at)}</span>
-          </div>
-          <div class="item-right">
-            <span class="pages-read">{$t("history_page.pages_read", { count: session.pages_read })}</span>
-            <span class="duration">{formatDuration(session)}</span>
-          </div>
-        </div>
+      {#each groups as group (group.label)}
+        <h3 class="day">{group.label}</h3>
+        {#each group.entries as e (e.key)}
+          {@const g = galleries.get(e.gid)}
+          {@const p = progress.get(e.gid)}
+          {@const src = g ? thumbSrc(g.thumb_path, g.thumb_url) : ""}
+          <button class="row" onclick={() => open(e.gid)} disabled={!g}>
+            <div class="cover">
+              {#if src}<img {src} alt="" decoding="async" draggable="false" use:fadeIn />{/if}
+            </div>
+            <div class="lines">
+              <span class="title">{g?.title ?? $t("history_page.unknown_gallery", { gid: e.gid })}</span>
+              <span class="meta">
+                {#if g}<span class="cat" style="--cat:{categoryColor(g.category)}">{g.category}</span>{/if}
+                <span>{formatTime(e.lastOpened)}</span>
+                <span>·</span>
+                <span>{$t("history_page.pages_read", { count: e.pagesRead })}</span>
+                {#if formatDuration(e.seconds)}<span>·</span><span>{formatDuration(e.seconds)}</span>{/if}
+              </span>
+              {#if p && p.total_pages > 0}
+                <div class="progress" title={p.is_completed ? $t("history_page.finished") : `${p.last_page_read + 1} / ${p.total_pages}`}>
+                  <div class="bar" style="width:{p.is_completed ? 100 : Math.round(((p.last_page_read + 1) / p.total_pages) * 100)}%"></div>
+                </div>
+              {/if}
+            </div>
+            {#if p}
+              <span class="resume">{p.is_completed ? $t("history_page.finished") : `${p.last_page_read + 1} / ${p.total_pages}`}</span>
+            {/if}
+          </button>
+        {/each}
       {/each}
 
       {#if hasMore}
-        <button class="load-more" onclick={loadMore} disabled={loading}>
-          {loading ? $t("common.loading") : "Load more"}
+        <button class="load-more" onclick={() => load(sessions.length)} disabled={loading}>
+          {loading ? $t("common.loading") : $t("history_page.load_more")}
         </button>
       {/if}
     </div>
@@ -121,95 +235,145 @@
     gap: 0.75rem;
     color: var(--text-muted);
   }
-
-  .empty-icon {
-    opacity: 0.2;
-  }
-
-  .empty p {
-    margin: 0;
-    font-size: 0.85rem;
-  }
+  .empty p { margin: 0; font-size: 0.85rem; }
+  .empty-icon { opacity: 0.35; }
 
   .history-list {
     flex: 1;
     overflow-y: auto;
-    padding: 1rem 1.25rem;
+    padding: 0.5rem 1.25rem 1.5rem;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 6px;
   }
 
-  .history-item {
+  .day {
+    flex-shrink: 0;
+    margin: 14px 2px 4px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .row {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 1rem;
+    gap: 14px;
+    width: 100%;
+    padding: 8px 14px 8px 8px;
+    border: 1px solid var(--card-border);
     border-radius: var(--radius-md);
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-sm);
-    transition: box-shadow 0.15s;
+    background: var(--card-bg);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .row:disabled { cursor: default; }
+
+  .cover {
+    width: 44px;
+    height: 62px;
+    border-radius: 6px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: var(--bg-tertiary);
+  }
+  .cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
 
-  .history-item:hover {
-    box-shadow: var(--shadow-md);
-  }
-
-  .item-left {
+  .lines {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
+    gap: 4px;
   }
-
-  .gid {
-    font-size: 0.8rem;
+  .title {
+    font-size: 13.5px;
     font-weight: 600;
     color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-
-  .date {
-    font-size: 0.68rem;
-    color: var(--text-muted);
-  }
-
-  .item-right {
+  .meta {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.15rem;
-  }
-
-  .pages-read {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-  }
-
-  .duration {
-    font-size: 0.65rem;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
     color: var(--text-muted);
+  }
+  .cat {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--cat);
+  }
+  .progress {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--bg-tertiary);
+    overflow: hidden;
+    max-width: 260px;
+  }
+  .bar {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+  .resume {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .row.skeleton { cursor: default; }
+  .row.skeleton .cover,
+  .row.skeleton .line {
+    animation: skeleton-pulse 1.6s ease-in-out infinite;
+  }
+  .line {
+    height: 10px;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+  }
+  .w60 { width: 60%; }
+  .w30 { width: 30%; }
+  @keyframes skeleton-pulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
   }
 
   .load-more {
+    flex-shrink: 0;
     align-self: center;
-    padding: 0.5rem 1.25rem;
-    border-radius: var(--radius-sm);
+    margin-top: 10px;
+    padding: 8px 18px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-strong);
     background: var(--bg-primary);
     color: var(--text-secondary);
-    font-size: 0.78rem;
+    font-size: 12.5px;
     cursor: pointer;
-    margin-top: 0.75rem;
-    transition: all 0.15s;
   }
 
-  .load-more:hover:not(:disabled) {
-    background: var(--bg-hover);
-    box-shadow: var(--shadow-sm);
-  }
-
-  .load-more:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+  @media (hover: hover) {
+    .row:not(:disabled):hover {
+      border-color: var(--card-border-hover);
+      background: var(--bg-hover);
+    }
+    .load-more:hover { color: var(--text-primary); }
   }
 </style>

@@ -211,11 +211,6 @@
     transition: color 0.15s, background 0.15s;
   }
 
-  .close-btn:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-  }
-
   .dialog-body {
     flex: 1;
     overflow-y: auto;
@@ -381,16 +376,25 @@
     color: #fff;
   }
 
-  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-
   .btn-secondary {
     background: var(--bg-secondary);
     color: var(--text-secondary);
     border: 1px solid var(--border-strong);
   }
 
-  .btn-secondary:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .close-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+    .btn-primary:hover:not(:disabled) {
+   background: var(--accent-hover); 
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 </style>

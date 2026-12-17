@@ -53,13 +53,16 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .control-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .close-btn:hover {
-    background: var(--red);
-    color: #ffffff;
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .control-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .close-btn:hover {
+      background: var(--red);
+      color: #ffffff;
+    }
   }
 </style>

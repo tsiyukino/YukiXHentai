@@ -3,7 +3,8 @@
   import { t } from "$lib/i18n";
   import { fetchFavorites, folderColor } from "$lib/api/favorites";
   import type { FavoriteFolder } from "$lib/api/favorites";
-  import { downloadThumbnailsForGids, onThumbnailsReadyBatched, applyThumbPaths, type Gallery } from "$lib/api/galleries";
+  import { onThumbnailsReadyBatched, applyThumbPaths, type Gallery } from "$lib/api/galleries";
+  import { createThumbRequester } from "$lib/utils/thumbRequests";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { detailGallery, detailOpenedAsLocal } from "$lib/stores/detail";
   import { categoryColor } from "$lib/utils/category";
@@ -18,33 +19,16 @@
   let error = $state<string | null>(null);
 
   // ── Viewport-driven thumbnail loading ───────────────────────────────────
-  let thumbDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingThumbGids = new Set<number>();
-  let requestedThumbGids = new Set<number>();
-  const THUMB_RETRY_AFTER_MS = 20_000;
   let thumbObserver: IntersectionObserver | null = null;
   let unlistenThumb: (() => void) | null = null;
+  const thumbs = createThumbRequester({
+    hasThumb: (gid) => !!galleries.find((x) => x.gid === gid)?.thumb_path,
+    // Re-observe rows still without a thumbnail so they are requested again.
+    onRetryWindow: () => reobserveUnresolved(),
+  });
 
   function scheduleThumbDownload(gid: number) {
-    pendingThumbGids.add(gid);
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
-    thumbDebounceTimer = setTimeout(() => {
-      const gids = [...pendingThumbGids];
-      pendingThumbGids.clear();
-      if (gids.length === 0) return;
-      for (const g of gids) requestedThumbGids.add(g);
-      downloadThumbnailsForGids(gids).catch(() => {
-        for (const g of gids) requestedThumbGids.delete(g);
-      });
-      setTimeout(() => {
-        for (const gid of gids) {
-          const g = galleries.find(x => x.gid === gid);
-          if (!g || !g.thumb_path) requestedThumbGids.delete(gid);
-        }
-        // trigger re-observation by re-observing unresolved rows
-        reobserveUnresolved();
-      }, THUMB_RETRY_AFTER_MS);
-    }, 150);
+    thumbs.want([gid]);
   }
 
   function reobserveUnresolved() {
@@ -53,7 +37,7 @@
     for (const row of rows) {
       const gid = Number(row.dataset.gid);
       const g = galleries.find(x => x.gid === gid);
-      if (g && !g.thumb_path && !requestedThumbGids.has(gid)) {
+      if (g && !g.thumb_path && !thumbs.isRequested(gid)) {
         thumbObserver.unobserve(row);
         thumbObserver.observe(row);
       }
@@ -67,7 +51,7 @@
         if (!entry.isIntersecting) continue;
         const gid = Number((entry.target as HTMLElement).dataset.gid);
         const g = galleries.find(x => x.gid === gid);
-        if (g && !g.thumb_path && !requestedThumbGids.has(gid)) {
+        if (g && !g.thumb_path && !thumbs.isRequested(gid)) {
           scheduleThumbDownload(gid);
         }
       }
@@ -92,14 +76,13 @@
   onDestroy(() => {
     thumbObserver?.disconnect();
     unlistenThumb?.();
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
+    thumbs.dispose();
   });
 
   async function load(favcat: number | null, cursor: string | null) {
     loading = true;
     error = null;
-    requestedThumbGids.clear();
-    pendingThumbGids.clear();
+    thumbs.reset();
     try {
       const result = await fetchFavorites(favcat, cursor);
       galleries = result.galleries;
@@ -263,11 +246,6 @@
     flex-shrink: 0;
   }
 
-  .folder-tab:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .folder-tab.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -336,8 +314,6 @@
     cursor: pointer;
   }
 
-  .retry-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-
   /* ── Gallery list ──────────────────────────────── */
 
   .gallery-list {
@@ -357,11 +333,6 @@
     text-align: left;
     align-items: flex-start;
     transition: border-color 0.12s, background 0.12s;
-  }
-
-  .gallery-row:hover {
-    border-color: var(--card-border-hover);
-    background: var(--bg-hover);
   }
 
   .thumb-wrap {
@@ -446,13 +417,28 @@
     transition: background 0.12s, color 0.12s;
   }
 
-  .load-more-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .load-more-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .folder-tab:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .retry-btn:hover {
+   background: var(--bg-hover); color: var(--text-primary); 
+    }
+    .gallery-row:hover {
+      border-color: var(--card-border-hover);
+      background: var(--bg-hover);
+    }
+    .load-more-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 </style>
