@@ -5,7 +5,7 @@
   import { thumbSrc } from "$lib/utils/thumb";
   import { categoryColor } from "$lib/utils/category";
   import { currentPage } from "$lib/stores/navigation";
-  import { searchResults, searchIncludeTags } from "$lib/stores/search";
+  import { requestSearch } from "$lib/stores/search";
 
   let {
     gallery,
@@ -14,6 +14,7 @@
     overrideImgSrc,
     noTagNav = false,
     deferOffscreen = false,
+    compact = false,
   }: {
     gallery: Gallery;
     progress?: ReadProgress | null;
@@ -25,15 +26,14 @@
     /** Skip rendering work while off-screen (content-visibility). Only for
      *  NON-virtualized grids; inside VirtualGrid it causes rows to jump. */
     deferOffscreen?: boolean;
+    /** Phone grid: shorter info block without tags (see utils/layout). */
+    compact?: boolean;
   } = $props();
 
   function handleTagClick(e: MouseEvent, tag: Tag) {
     if (noTagNav) return;
     e.stopPropagation();
-    if (!$searchIncludeTags.some(t => t.namespace === tag.namespace && t.name === tag.name)) {
-      $searchIncludeTags = [...$searchIncludeTags, { namespace: tag.namespace, name: tag.name }];
-    }
-    $searchResults = [];
+    requestSearch("", [{ namespace: tag.namespace, name: tag.name }]);
     $currentPage = "search";
   }
 
@@ -95,6 +95,7 @@
 
 <div
   class="gallery-card"
+  class:compact
   class:defer-offscreen={deferOffscreen}
   onclick={handleClick}
   role="button"
@@ -112,6 +113,11 @@
         <span class="completed-badge">{$t("gallery.done")}</span>
       {/if}
     </div>
+    {#if progress && !progress.is_completed && progress.last_page_read > 0 && gallery.file_count > 0}
+      <div class="read-progress" title="{progress.last_page_read + 1} / {gallery.file_count}">
+        <div style="width:{Math.min(100, ((progress.last_page_read + 1) / gallery.file_count) * 100)}%"></div>
+      </div>
+    {/if}
   </div>
   <div class="info">
     <h3 class="title" title={gallery.title}>{gallery.title}</h3>
@@ -124,7 +130,7 @@
         <span class="pages">{gallery.file_count}p</span>
       </div>
     </div>
-    {#if tagPills.length > 0}
+    {#if tagPills.length > 0 && !compact}
       <div class="tag-row">
         {#each tagPills as tag}
           <button class="tag-pill" onclick={(e) => handleTagClick(e, tag)} title="{tag.namespace}:{tag.name}">{tag.name}</button>
@@ -162,7 +168,13 @@
   @media (hover: hover) {
     .gallery-card:hover {
       border-color: var(--card-border-hover);
-      box-shadow: var(--shadow-md);
+      box-shadow: var(--shadow-card-hover);
+    }
+    .gallery-card:hover .thumb-container img.loaded {
+      transform: scale(1.035);
+    }
+    .gallery-card:hover .title {
+      color: var(--accent-strong-text);
     }
   }
 
@@ -184,9 +196,34 @@
     object-fit: cover;
     display: block;
     opacity: 0;
-    transition: opacity 0.2s ease;
+    transition: opacity 0.2s ease, transform 0.45s var(--ease-out);
     position: absolute;
     inset: 0;
+  }
+
+  /* Soft shade at the top so the category pill reads on any cover. */
+  .thumb-container::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 48px;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.28), transparent);
+    pointer-events: none;
+  }
+
+  .read-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(0, 0, 0, 0.35);
+    z-index: 1;
+  }
+  .read-progress > div {
+    height: 100%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
   }
 
   .thumb-container img.loaded {
@@ -211,6 +248,7 @@
   }
 
   .thumb-overlay {
+    z-index: 1;
     position: absolute;
     top: 0;
     left: 0;
@@ -227,7 +265,8 @@
     font-weight: 700;
     color: #fff;
     padding: 3px 8px;
-    border-radius: 6px;
+    border-radius: 999px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
     text-transform: uppercase;
     letter-spacing: 0.04em;
     background: var(--cat-color);
@@ -264,6 +303,7 @@
     margin: 0;
     line-height: 1.4;
     color: var(--text-primary);
+    transition: color 0.15s;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -299,7 +339,7 @@
     font-size: 0.68rem;
     font-weight: 600;
     color: var(--text-secondary);
-    background: var(--bg-tertiary);
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
     padding: 2px 8px;
     border-radius: 6px;
     white-space: nowrap;
@@ -329,7 +369,7 @@
   .tag-pill {
     font-size: 0.72rem;
     color: var(--text-secondary);
-    background: var(--bg-tertiary);
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
     padding: 2px 8px;
     border-radius: 6px;
     white-space: nowrap;
@@ -347,6 +387,16 @@
       color: var(--accent);
     }
   }
+
+  /* Compact (phone) card: 84px info block, see utils/layout cardRowHeightCompact. */
+  .gallery-card.compact .info {
+    height: 84px;
+    padding: 0.55rem 0.65rem;
+    gap: 0.3rem;
+  }
+  .gallery-card.compact .title { font-size: 0.78rem; line-height: 1.35; }
+  .gallery-card.compact .rating { font-size: 0.68rem; }
+  .gallery-card.compact .lang-badge { display: none; }
 
   .tag-more {
     font-size: 0.75rem;

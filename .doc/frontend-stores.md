@@ -109,6 +109,12 @@
 - **Methods:** `start`, `retry`, `ensureBatch(dp)` (deduplicated, 4s cooldown after a failure), `ensureEntry(idx)`, `requestThumb(idx)` / `dropThumb(idx)` (newest request first, 6 at a time, at most 80 pending), `loadImage(idx)`, `retryImage(idx)`, `focus(idx)` (calls `set_reader_focus` and preloads +3/−1), `beginReading` / `endReading`, `pause` / `resume` (`set_active_detail_gallery`), `dispose`.
 - **Notes:** One session per open gallery, shared by the detail page and the reader. `openGallerySession` returns the existing session when the gid matches, so moving between detail and reader never refetches. Local galleries load all page paths from `get_local_gallery_pages` and never touch the network. Replaces the removed `pageThumbs` service and the `detailPageThumbs` / `detailBatchState` stores.
 
+## Search requests (stores/search.ts)
+
+### searchRunPending / requestSearch(query, includeTags)
+- **Used by:** `GalleryCard.svelte` (tag click), `GalleryDetail.svelte` (tag click, Search similar), `SearchPage.svelte` (runs it)
+- **Notes:** `requestSearch` sets `searchQuery`, replaces `searchIncludeTags`, clears `searchExcludeTags` and `searchResults`, and sets `searchRunPending`. SearchPage runs the search as soon as it sees the flag (on mount or while open) and clears it.
+
 ## Feedback stores
 
 ### toasts / toast() / dismissToast() (stores/toast.ts)

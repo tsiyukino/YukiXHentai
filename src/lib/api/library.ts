@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { LocalReaderGallery } from "$lib/stores/localLibrary";
+import type { Gallery } from "$lib/api/galleries";
 
 export interface LocalPage {
   gid: number;
@@ -106,7 +107,7 @@ export interface DownloadQueueStatus {
 }
 
 export function getLocalGalleries(offset: number, limit: number) {
-  return invoke<{ galleries: any[]; totalCount: number }>("get_local_galleries", { offset, limit });
+  return invoke<{ galleries: Gallery[]; total_count: number }>("get_local_galleries", { offset, limit });
 }
 
 export function getLocalGalleryPages(gid: number) {
@@ -208,4 +209,21 @@ export function getLibraryDir() {
 
 export function setLibraryDir(path: string) {
   return invoke<void>("set_library_dir", { path });
+}
+
+export interface StorageLimits {
+  thumb_cache_max_mb: number;
+  gallery_retention_days: number;
+}
+
+export function getStorageLimits() {
+  return invoke<StorageLimits>("get_storage_limits");
+}
+
+export function setThumbCacheMaxMb(maxMb: number) {
+  return invoke<void>("set_thumb_cache_max_mb", { maxMb });
+}
+
+export function setGalleryRetentionDays(days: number) {
+  return invoke<void>("set_gallery_retention_days", { days });
 }

@@ -25,10 +25,13 @@
     setDetailPreviewSize,
   } from "$lib/api/reader";
   import type { Gallery } from "$lib/api/galleries";
+  import type { ReadProgress } from "$lib/api/reader";
   import { openGallerySession, releaseGallerySession, type GallerySession } from "$lib/stores/gallerySession.svelte";
   import { toast } from "$lib/stores/toast";
   import { fadeIn } from "$lib/utils/fadeIn";
   import { confirmDialog } from "$lib/stores/dialog";
+  import { requestSearch } from "$lib/stores/search";
+  import { currentPage } from "$lib/stores/navigation";
 
   let gallery = $state<Gallery | null>(null);
   let loading = $state(false);
@@ -288,7 +291,44 @@
   }
 
   function handleRead() {
-    openReader();
+    openReader(resumePage ?? undefined);
+  }
+
+  /** Saved reading position, shown as "Continue · p.N" on the Read button. */
+  let readProgress = $state<ReadProgress | null>(null);
+  let resumePage = $derived(
+    readProgress && !readProgress.is_completed && readProgress.last_page_read > 0
+      ? readProgress.last_page_read
+      : null
+  );
+  $effect(() => {
+    const gid = gallery?.gid;
+    readProgress = null;
+    if (gid === undefined) return;
+    getReadProgress(gid, openedAsLocal)
+      .then((p) => { if (gallery?.gid === gid) readProgress = p; })
+      .catch(() => {});
+  });
+
+  function searchTag(namespace: string, name: string) {
+    requestSearch("", [{ namespace, name }]);
+    $detailGallery = null;
+    $currentPage = "search";
+  }
+
+  /** Same artist (or group / circle); falls back to the title without brackets. */
+  function handleSearchSimilar() {
+    if (!gallery) return;
+    const creators = gallery.tags.filter((tg) => tg.namespace === "artist");
+    const fallback = creators.length ? creators : gallery.tags.filter((tg) => tg.namespace === "group");
+    if (fallback.length) {
+      requestSearch("", fallback.slice(0, 2).map((tg) => ({ namespace: tg.namespace, name: tg.name })));
+    } else {
+      const core = gallery.title.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, " ").replace(/\s+/g, " ").trim();
+      requestSearch(core || gallery.title, []);
+    }
+    $detailGallery = null;
+    $currentPage = "search";
   }
 
   function handleOpenPage(pageIdx: number) {
@@ -403,143 +443,124 @@
     </div>
 
     <div class="detail-body">
-      <!-- Top section: cover + title (instant, from cached data) -->
-      <div class="top-section">
-        <div class="preview">
-          <div class="preview-skeleton" class:hidden={imgLoaded}></div>
-          {#if imgSrc}
-            <img src={imgSrc} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
-          {/if}
-        </div>
-        <div class="top-info">
-          <div class="title-row">
-            <h2>{gallery.title}</h2>
-            <span class="category-badge" style="background:{catColor}">{gallery.category}</span>
+      <!-- Hero: blurred cover backdrop, cover, title, stats and actions -->
+      <section class="hero">
+        {#if imgSrc}
+          <div class="hero-backdrop" style="background-image: url(&quot;{imgSrc}&quot;)" aria-hidden="true"></div>
+        {/if}
+        <div class="hero-content">
+          <div class="preview">
+            <div class="preview-skeleton" class:hidden={imgLoaded}></div>
+            {#if imgSrc}
+              <img src={imgSrc} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
+            {/if}
           </div>
-          {#if gallery.title_jpn}
-            <p class="title-jpn">{gallery.title_jpn}</p>
-          {/if}
-          {#if gallery.uploader}
-            <p class="uploader">{$t("detail.uploader")}: {gallery.uploader}</p>
-          {:else if loadingMetadata}
-            <div class="skeleton-line" style="width:120px"></div>
-          {/if}
+          <div class="top-info">
+            <span class="category-badge" style="--cat:{catColor}">{gallery.category}</span>
+            <h2 class="title">{gallery.title}</h2>
+            {#if gallery.title_jpn && gallery.title_jpn !== gallery.title}
+              <p class="title-jpn">{gallery.title_jpn}</p>
+            {/if}
+            <div class="byline">
+              {#if gallery.uploader}
+                <span>{gallery.uploader}</span>
+              {:else if loadingMetadata}
+                <span class="skeleton-line" style="width:90px"></span>
+              {/if}
+              {#if date}<span class="dot">·</span><span>{date}</span>{/if}
+            </div>
+            <div class="stats">
+              <span class="stat rating"><StarRating value={gallery.rating} size={13} /> <b>{gallery.rating.toFixed(1)}</b></span>
+              <span class="stat">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                {$t("detail.n_pages", { count: gallery.file_count })}
+              </span>
+              {#if gallery.file_size}
+                <span class="stat">{(gallery.file_size / 1024 / 1024).toFixed(1)} MB</span>
+              {:else if loadingMetadata}
+                <span class="stat"><span class="skeleton-line" style="width:44px"></span></span>
+              {/if}
+              {#if langTag}
+                <span class="stat lang">{langTag}</span>
+              {/if}
+            </div>
+            {#if readProgress && readProgress.last_page_read > 0 && totalPageCount > 0}
+              {@const pct = Math.min(100, ((readProgress.last_page_read + 1) / totalPageCount) * 100)}
+              <div class="progress-line" title={$t("detail.read_progress", { page: readProgress.last_page_read + 1, total: totalPageCount })}>
+                <div class="progress-track"><div class="progress-fill" style="width:{readProgress.is_completed ? 100 : pct}%"></div></div>
+                <span>{readProgress.is_completed ? $t("history_page.finished") : `${readProgress.last_page_read + 1} / ${totalPageCount}`}</span>
+              </div>
+            {/if}
+          </div>
         </div>
-      </div>
 
-      <!-- Metadata row: shows skeleton until API metadata arrives -->
-      <div class="meta-grid">
-        {#if langTag}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.language")}</span>
-            <span class="meta-value">{langTag}</span>
-          </div>
-        {/if}
-        <div class="meta-item">
-          <span class="meta-label">{$t("detail.page_count")}</span>
-          <span class="meta-value">{gallery.file_count}</span>
-        </div>
-        {#if gallery.file_size}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.file_size")}</span>
-            <span class="meta-value">{(gallery.file_size / 1024 / 1024).toFixed(1)} MB</span>
-          </div>
-        {:else if loadingMetadata}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.file_size")}</span>
-            <div class="skeleton-line" style="width:50px"></div>
-          </div>
-        {/if}
-        <div class="meta-item">
-          <span class="meta-label">{$t("detail.rating_count")}</span>
-          <span class="meta-value rating-value"><StarRating value={gallery.rating} size={13} /> {gallery.rating.toFixed(1)}</span>
-        </div>
-        {#if date}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.uploaded")}</span>
-            <span class="meta-value">{date}</span>
-          </div>
-        {:else if loadingMetadata}
-          <div class="meta-item">
-            <span class="meta-label">{$t("detail.uploaded")}</span>
-            <div class="skeleton-line" style="width:80px"></div>
-          </div>
-        {/if}
-      </div>
-
-      <!-- Action buttons -->
-      <div class="actions">
-        <button class="action-btn primary" onclick={handleRead} disabled={loading}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
-          {$t("detail.read")}
-        </button>
-        {#if openedAsLocal}
-          <button
-            class="action-btn danger"
-            onclick={handleDeleteLocal}
-            disabled={downloading}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>
-            {downloading ? $t("common.loading") : $t("detail.delete_local")}
+        <div class="actions">
+          <button class="action-btn primary" onclick={handleRead} disabled={loading}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
+            {resumePage !== null ? $t("detail.continue_page", { page: resumePage + 1 }) : $t("detail.read")}
           </button>
-        {:else}
-          <button
-            class="action-btn"
-            onclick={handleDownload}
-            disabled={downloading}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            {downloading ? $t("common.loading") : $t("detail.download")}
-          </button>
-        {/if}
-        <button
-          class="action-btn"
-          class:favorited={favcat !== null}
-          onclick={handleFavoriteClick}
-          style={favcat !== null ? `--fav-color: ${folderColor(favcat)}` : ""}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill={favcat !== null ? "var(--fav-color, currentColor)" : "none"} stroke={favcat !== null ? "var(--fav-color, currentColor)" : "currentColor"} stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
-          {$t("detail.favorite")}
-        </button>
-        <button class="action-btn" disabled>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg>
-          {$t("detail.rate")}
-        </button>
-        <button class="action-btn" disabled>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          {$t("detail.search_similar")}
-        </button>
-        {#if openedAsLocal}
-          <button class="action-btn" onclick={() => showMetadataEditor = true}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-            {$t("local.edit_metadata")}
-          </button>
-          {#if gallery.origin && gallery.remote_gid}
-            <button class="action-btn" onclick={handleSync} disabled={downloading}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
-              {$t("detail.sync_local")}
+          {#if openedAsLocal}
+            <button class="action-btn danger" onclick={handleDeleteLocal} disabled={downloading}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>
+              {downloading ? $t("common.loading") : $t("detail.delete_local")}
+            </button>
+          {:else}
+            <button class="action-btn" onclick={handleDownload} disabled={downloading}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              {downloading ? $t("common.loading") : $t("detail.download")}
             </button>
           {/if}
-        {/if}
-      </div>
+          <button
+            class="action-btn"
+            class:favorited={favcat !== null}
+            onclick={handleFavoriteClick}
+            style={favcat !== null ? `--fav-color: ${folderColor(favcat)}` : ""}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill={favcat !== null ? "var(--fav-color, currentColor)" : "none"} stroke={favcat !== null ? "var(--fav-color, currentColor)" : "currentColor"} stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+            {favcat !== null ? $t("detail.favorited") : $t("detail.favorite")}
+          </button>
+          {#if !openedAsLocal}
+            <button class="action-btn" onclick={handleSearchSimilar}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              {$t("detail.search_similar")}
+            </button>
+          {/if}
+          {#if openedAsLocal}
+            <button class="action-btn" onclick={() => showMetadataEditor = true}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              {$t("local.edit_metadata")}
+            </button>
+            {#if gallery.origin && gallery.remote_gid}
+              <button class="action-btn" onclick={handleSync} disabled={downloading}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+                {$t("detail.sync_local")}
+              </button>
+            {/if}
+          {/if}
+        </div>
+      </section>
 
-      <!-- Tags section -->
+      <!-- Tags: click one to search for it -->
       {#if tagGroups.length > 0}
-        <div class="tags-section">
-          <h3>{$t("detail.tags")}</h3>
+        <section class="tags-section">
+          <h3 class="section-title">{$t("detail.tags")}</h3>
           <div class="tag-groups">
             {#each tagGroups as group}
               <div class="tag-group">
-                <span class="tag-namespace">{group.namespace}:</span>
+                <span class="tag-namespace">{group.namespace}</span>
                 <div class="tag-names">
                   {#each group.names as name}
-                    <span class="tag-chip">{name}</span>
+                    {#if openedAsLocal}
+                      <span class="tag-chip static">{name}</span>
+                    {:else}
+                      <button class="tag-chip" onclick={() => searchTag(group.namespace, name)} title={$t("detail.search_tag")}>{name}</button>
+                    {/if}
                   {/each}
                 </div>
               </div>
             {/each}
           </div>
-        </div>
+        </section>
       {/if}
 
       <!-- Page previews: thumbnails load as their cells scroll into view -->
@@ -717,193 +738,243 @@
     gap: 1.25rem;
   }
 
-  .top-section {
-    display: flex;
-    gap: 1rem;
-  }
+  /* Sections keep their height inside the scrolling column. */
+  .detail-body > :global(*) { flex-shrink: 0; }
 
+  /* ── Hero ─────────────────────────────────────────────── */
+  .hero {
+    position: relative;
+    margin: -1.25rem -1.25rem 0;
+    padding: 1.5rem 1.25rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+    isolation: isolate;
+    overflow: hidden;
+  }
+  .hero-backdrop {
+    position: absolute;
+    inset: -40px -40px 0;
+    z-index: -1;
+    background-size: cover;
+    background-position: center 30%;
+    filter: blur(42px) saturate(1.4);
+    opacity: 0.32;
+    transform: scale(1.1);
+    -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+    animation: backdrop-in 0.6s ease;
+  }
+  :global(:root[data-theme="light"]) .hero-backdrop { opacity: 0.22; }
+  @keyframes backdrop-in { from { opacity: 0; } }
+  .hero-content {
+    display: flex;
+    gap: 1.25rem;
+    align-items: flex-start;
+  }
   .preview {
-    width: 180px;
+    width: 168px;
+    aspect-ratio: 5 / 7;
     flex-shrink: 0;
     border-radius: var(--radius-md);
     overflow: hidden;
     background: var(--bg-tertiary);
     position: relative;
-    min-height: 270px;
+    box-shadow: var(--shadow-lg);
   }
-
+  .full-page .preview { width: 210px; }
   .preview img {
+    position: absolute;
+    inset: 0;
     width: 100%;
-    height: auto;
+    height: 100%;
+    object-fit: cover;
     display: block;
     opacity: 0;
     transition: opacity 0.3s ease;
-    position: relative;
   }
-
-  .preview img.loaded {
-    opacity: 1;
-  }
-
+  .preview img.loaded { opacity: 1; }
   .preview-skeleton {
-    width: 100%;
-    aspect-ratio: 2 / 3;
-    background: var(--bg-tertiary);
-    border-radius: 2px;
-    animation: skeleton-pulse 1.8s ease-in-out infinite;
     position: absolute;
     inset: 0;
+    background: var(--bg-tertiary);
+    animation: skeleton-pulse 1.8s ease-in-out infinite;
   }
-
   .preview-skeleton.hidden {
     animation: none;
     opacity: 0;
     transition: opacity 0.3s ease;
   }
-
   @keyframes skeleton-pulse {
     0%, 100% { opacity: 0.4; }
     50% { opacity: 0.8; }
   }
-
   .top-info {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .title-row {
-    display: flex;
     align-items: flex-start;
-    gap: 0.5rem;
+    gap: 0.45rem;
+    padding-top: 2px;
   }
-
-  .title-row h2 {
+  .title {
     margin: 0;
-    font-size: 0.95rem;
+    font-size: 17px;
     font-weight: 700;
-    line-height: 1.4;
+    line-height: 1.32;
+    letter-spacing: -0.012em;
     color: var(--text-primary);
-    flex: 1;
+    overflow-wrap: anywhere;
   }
-
+  .full-page .title { font-size: 22px; }
   .category-badge {
-    font-size: 0.6rem;
+    font-size: 10px;
     font-weight: 700;
-    color: #fff;
-    padding: 3px 10px;
-    border-radius: 20px;
+    letter-spacing: 0.04em;
+    color: var(--cat);
+    background: color-mix(in srgb, var(--cat) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--cat) 35%, transparent);
+    padding: 2px 9px;
+    border-radius: 999px;
     text-transform: uppercase;
     white-space: nowrap;
-    flex-shrink: 0;
-    margin-top: 2px;
   }
-
   .title-jpn {
     margin: 0;
-    font-size: 0.78rem;
-    color: var(--text-muted);
-    line-height: 1.35;
-  }
-
-  .uploader {
-    margin: 0;
-    font-size: 0.75rem;
+    font-size: 12.5px;
     color: var(--text-secondary);
+    line-height: 1.4;
   }
-
-  .skeleton-line {
-    height: 14px;
-    background: var(--bg-tertiary);
-    border-radius: 2px;
-    animation: skeleton-pulse 1.8s ease-in-out infinite;
+  .byline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
   }
-
-  .meta-grid {
+  .byline .dot { opacity: 0.6; }
+  .stats {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem 1.25rem;
-    padding: 0.75rem 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+    gap: 6px;
+    margin-top: 4px;
   }
-
-  .meta-item {
+  .stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-tertiary) 80%, transparent);
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .stat b { color: var(--text-primary); font-weight: 600; }
+  .stat.lang { text-transform: capitalize; }
+  .progress-line {
     display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-
-  .meta-label {
-    font-size: 0.68rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 280px;
+    margin-top: 4px;
+    font-size: 11.5px;
     color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
-
-  .meta-value {
-    font-size: 0.85rem;
-    color: var(--text-primary);
+  .progress-track {
+    flex: 1;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-tertiary);
+    overflow: hidden;
   }
-
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .skeleton-line {
+    display: inline-block;
+    height: 12px;
+    background: var(--bg-tertiary);
+    border-radius: 4px;
+    animation: skeleton-pulse 1.8s ease-in-out infinite;
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 8px;
   }
-
   .action-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    padding: 0.5rem 0.85rem;
+    gap: 7px;
+    height: 36px;
+    padding: 0 14px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-strong);
-    background: var(--bg-primary);
-    color: var(--text-secondary);
-    font-size: 0.78rem;
-    font-weight: 500;
+    background: color-mix(in srgb, var(--bg-primary) 85%, transparent);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+    transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.08s;
     white-space: nowrap;
+    backdrop-filter: blur(8px);
   }
-
+  .action-btn:active:not(:disabled) { transform: scale(0.97); }
   .action-btn:disabled {
-    opacity: 0.35;
+    opacity: 0.4;
     cursor: not-allowed;
   }
-
   .action-btn.primary {
+    padding: 0 18px;
     background: var(--accent);
     color: #fff;
     border-color: var(--accent);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent);
   }
-
   .action-btn.favorited {
     color: var(--fav-color, var(--accent));
-    border-color: var(--fav-color, var(--border-strong));
+    border-color: color-mix(in srgb, var(--fav-color, var(--accent)) 50%, transparent);
   }
-
   .action-btn.active-dl {
     color: var(--green);
     border-color: var(--green);
     opacity: 0.7;
   }
-
   .action-btn.danger {
-    color: var(--red, #e05252);
-    border-color: var(--red, #e05252);
+    color: var(--red);
+    border-color: var(--danger-border);
   }
 
-  .rating-value {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+  .section-title {
+    margin: 0 0 0.6rem;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--text-muted);
   }
 
+  /* Phone sheet and the narrow side panel: smaller cover, full-width Read. */
+  .bottom-sheet .preview { width: 112px; }
+  .bottom-sheet .title { font-size: 15px; }
+  .bottom-sheet .actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .bottom-sheet .action-btn { justify-content: center; padding: 0 8px; }
+  .bottom-sheet .action-btn.primary { grid-column: 1 / -1; height: 44px; }
+  .bottom-sheet .size-control { display: none; }
+  .bottom-sheet .tag-chip { height: 32px; }
   .pages-error {
     display: flex;
     align-items: center;
@@ -916,51 +987,43 @@
     font-size: 13px;
   }
 
-  .tags-section h3 {
-    margin: 0 0 0.5rem;
-    font-size: 0.78rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-muted);
-  }
-
   .tag-groups {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 8px;
   }
-
   .tag-group {
     display: flex;
     align-items: flex-start;
-    gap: 0.5rem;
+    gap: 10px;
   }
-
   .tag-namespace {
-    font-size: 0.78rem;
+    font-size: 11.5px;
     font-weight: 600;
     color: var(--text-muted);
-    min-width: 65px;
-    padding-top: 2px;
+    min-width: 70px;
+    padding-top: 5px;
     flex-shrink: 0;
+    text-transform: capitalize;
   }
-
   .tag-names {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: 5px;
   }
-
   .tag-chip {
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-    background: var(--bg-tertiary);
-    padding: 4px 10px;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
     border-radius: 6px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 12px;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
   }
+  .tag-chip.static { display: inline-flex; align-items: center; cursor: default; }
 
   /* -- Page preview thumbnails -- */
 
@@ -1059,12 +1122,12 @@
       background: var(--accent-hover);
     }
     .action-btn.danger:hover:not(:disabled) {
-      background: var(--red, #e05252);
-      color: #fff;
+      background: var(--danger-bg);
     }
-    .tag-chip:hover {
-      background: var(--accent);
-      color: #fff;
+    .tag-chip:not(.static):hover {
+      background: var(--accent-subtle);
+      border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      color: var(--accent-strong-text);
     }
     .page-thumb-wrapper:hover .page-thumb {
       border-color: var(--accent);

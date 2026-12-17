@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, untrack } from "svelte";
   import { createThumbRequester } from "$lib/utils/thumbRequests";
   import { get } from "svelte/store";
   import { t } from "$lib/i18n";
@@ -15,6 +15,7 @@
     searchLoading, searchCategoryMask, searchAdvancedOptions, searchHideFilter,
     searchIncludeTags, searchExcludeTags,
     searchSortScope, searchSortFetchProgress, searchSortActive, searchSortedGalleries,
+    searchRunPending,
     emptySearchSortFetchProgress,
   } from "$lib/stores/search";
   import type { SearchSortField } from "$lib/stores/search";
@@ -24,7 +25,8 @@
   import GalleryListItem from "./GalleryListItem.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
-  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
+  import { cardRowHeight, cardRowHeightCompact, LIST_ROW_HEIGHT } from "$lib/utils/layout";
+  import { deviceClass } from "$lib/stores/ui";
   import TagInputAutocomplete from "./TagInputAutocomplete.svelte";
 
   // ── Category definitions ─────────────────────────────────────────────
@@ -118,6 +120,16 @@
   let hideFilterTimer: ReturnType<typeof setTimeout> | null = null;
 
   $effect(() => { $searchHideFilter = debouncedHideFilter; });
+
+  // A tag chip or "Search similar" elsewhere asked for a search: run it now.
+  $effect(() => {
+    if (!$searchRunPending) return;
+    untrack(() => {
+      $searchRunPending = false;
+      inputValue = $searchQuery;
+      executeSearch($searchQuery);
+    });
+  });
 
   function onHideFilterInput(value: string) {
     hideFilterInput = value;
@@ -1083,9 +1095,11 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$searchSortActive ? $searchSortedGalleries : filteredResults}
-        rowHeight={cardRowHeight}
-        columnMinWidth={$cardSize}
-        gap={16}
+        rowHeight={$deviceClass === "phone" ? cardRowHeightCompact : cardRowHeight}
+        columnMinWidth={$deviceClass === "phone" ? 140 : $cardSize}
+        gap={$deviceClass === "phone" ? 10 : 16}
+        padX={$deviceClass === "phone" ? 12 : 32}
+        padY={$deviceClass === "phone" ? 14 : 32}
         buffer={8}
         onScrollNearEnd={handleScrollEnd}
         onVisibleRangeChanged={handleVisibleRangeChanged}
@@ -1096,6 +1110,7 @@
             {gallery}
             progress={progressMap.get(gallery.gid) ?? null}
             onOpen={handleOpenGallery}
+            compact={$deviceClass === "phone"}
           />
         {/snippet}
         {#snippet footer()}

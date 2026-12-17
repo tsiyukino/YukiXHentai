@@ -248,11 +248,27 @@
 
 ## set_history_retention_days
 - **Signature:** `invoke("set_history_retention_days", { days: number }) -> void`
-- **Used by:** `SettingsPage.svelte` (Preference section)
+- **Used by:** `SettingsPage.svelte` (Storage section)
 - **Notes:** Sets `[history].retention_days` (clamped 0–365). Persists to config.toml. Takes effect on next app exit.
+
+## get_storage_limits
+- **Signature:** `invoke("get_storage_limits") -> { thumb_cache_max_mb: number, gallery_retention_days: number }`
+- **Used by:** `SettingsPage.svelte` (Storage section)
+- **Notes:** Reads `[storage].thumb_cache_max_mb` and `[storage].gallery_retention_days`.
+
+## set_thumb_cache_max_mb
+- **Signature:** `invoke("set_thumb_cache_max_mb", { maxMb: number }) -> void`
+- **Used by:** `SettingsPage.svelte` (Storage section)
+- **Notes:** Clamped 128–8192. Persists to config.toml. Applied by the startup maintenance trim.
+
+## set_gallery_retention_days
+- **Signature:** `invoke("set_gallery_retention_days", { days: number }) -> void`
+- **Used by:** `SettingsPage.svelte` (Storage section)
+- **Notes:** Clamped 1–365. Persists to config.toml. Applied by the startup maintenance prune.
 
 ## get_local_galleries
 - **Signature:** `invoke("get_local_galleries", { offset: number, limit: number }) -> GalleryPage`
+- **Used by:** `api/library.ts` (`getLocalGalleries`), `LocalPage.svelte` — reads `galleries` and `total_count` (snake_case; an earlier `totalCount` read made the count show "undefined" and stopped paging)
 - **Notes:** Returns galleries where `is_local=1`, ordered by posted DESC. Tags include both `gallery_tags` and `local_tags`.
 
 ## get_local_gallery_pages

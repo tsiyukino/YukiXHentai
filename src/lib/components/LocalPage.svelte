@@ -107,7 +107,7 @@
     try {
       const res = await getLocalGalleries(0, LIMIT);
       galleries = res.galleries as Gallery[];
-      totalCount = res.totalCount;
+      totalCount = res.total_count;
       hasMore = galleries.length < totalCount;
       offset = galleries.length;
     } catch (err) {
@@ -124,7 +124,7 @@
       const res = await getLocalGalleries(offset, LIMIT);
       const newGalleries = res.galleries as Gallery[];
       galleries = [...galleries, ...newGalleries];
-      totalCount = res.totalCount;
+      totalCount = res.total_count;
       offset += newGalleries.length;
       hasMore = galleries.length < totalCount;
     } catch (err) {

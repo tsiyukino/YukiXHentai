@@ -17,7 +17,7 @@
 </script>
 
 <header class="mobile-top-bar">
-  <span class="app-name">{$t("app.name")}</span>
+  <span class="app-name"><span class="brand-mark" aria-hidden="true">Y</span>{$t("app.name")}</span>
   <div class="actions">
     <button class="action-btn" onclick={toggleTheme} aria-label={$theme === "light" ? $t("settings.dark") : $t("settings.light")}>
       {#if $theme === "light"}
@@ -40,9 +40,9 @@
 <style>
   .mobile-top-bar {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
-    padding: 0 16px;
+    padding: 0 8px 0 16px;
     padding-top: env(safe-area-inset-top, 0px);
     height: calc(52px + env(safe-area-inset-top, 0px));
     background: var(--bg-primary);
@@ -51,7 +51,22 @@
     z-index: 100;
   }
 
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: inline-grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 800;
+    color: #fff;
+    background: linear-gradient(135deg, var(--accent), #c026d3);
+  }
+
   .app-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     font-size: 1rem;
     font-weight: 700;
     color: var(--text-primary);

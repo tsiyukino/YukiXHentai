@@ -126,12 +126,30 @@
     hideTimer = setTimeout(() => {
       hideTimer = null;
       showControls = false;
+      edgeRevealed = false;
       cursorHidden = true;
     }, ms);
   }
 
-  function onPointerActivity() {
+  /** Bars revealed by moving the mouse to the top or bottom edge hide again
+   *  on their own; bars the user toggled on stay until toggled off. */
+  let edgeRevealed = false;
+  const EDGE_REVEAL_PX = 72;
+
+  function onPointerActivity(e?: PointerEvent) {
     if (cursorHidden) cursorHidden = false;
+    if (e && e.pointerType === "mouse" && zoom <= 1 && dragId == null) {
+      const nearEdge = e.clientY < EDGE_REVEAL_PX || e.clientY > window.innerHeight - EDGE_REVEAL_PX * 1.8;
+      if (nearEdge && !showControls) {
+        showControls = true;
+        edgeRevealed = true;
+      }
+      if (edgeRevealed) {
+        if (nearEdge) { if (hideTimer) clearTimeout(hideTimer); hideTimer = null; }
+        else scheduleAutoHide(900);
+        return;
+      }
+    }
     if (!showControls) {
       if (hideTimer) clearTimeout(hideTimer);
       hideTimer = setTimeout(() => { cursorHidden = true; }, 2000);
@@ -140,6 +158,7 @@
 
   function toggleControls() {
     showControls = !showControls;
+    edgeRevealed = false;
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = null;
     cursorHidden = false;

@@ -16,3 +16,8 @@ export const LIST_ROW_HEIGHT = 93;
 export function cardRowHeight(columnWidth: number): number {
   return ((columnWidth - 2) * 4) / 3 + 138;
 }
+
+/** Compact (phone) GalleryCard: same thumbnail, 84px info block, 2px border. */
+export function cardRowHeightCompact(columnWidth: number): number {
+  return ((columnWidth - 2) * 4) / 3 + 86;
+}

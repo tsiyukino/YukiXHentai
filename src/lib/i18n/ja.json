@@ -94,7 +94,12 @@
     "download_local": "ライブラリ済み",
     "pages_failed": "ページ一覧を読み込めませんでした。",
     "open_page": "{page} ページを開く",
-    "deleted_local": "ライブラリから削除しました"
+    "deleted_local": "ライブラリから削除しました",
+    "n_pages": "{count} ページ",
+    "read_progress": "{total} ページ中 {page} ページまで読みました",
+    "continue_page": "続きから · {page}p",
+    "favorited": "お気に入り済み",
+    "search_tag": "このタグで検索"
   },
   "reader": {
     "page_of": "{current} / {total}",
@@ -170,7 +175,37 @@
     "clearing_cache": "クリア中...",
     "cache_cleared": "キャッシュをクリアしました — {size} を解放",
     "restart_to_apply": "フォルダを保存しました。アプリを再起動すると反映されます。",
-    "restart_now": "今すぐ再起動"
+    "restart_now": "今すぐ再起動",
+    "account_desc": "ExHentai のサインイン。",
+    "signed_in": "サインイン済み",
+    "not_signed_in": "未サインイン",
+    "signed_in_hint": "セッション Cookie はこのデバイスにのみ保存されます。",
+    "sign_in_again": "再サインイン",
+    "theme_desc": "アプリの外観。",
+    "layout_pinned": "レイアウトはプリセットに固定されています。",
+    "preference_desc": "言語と全般の動作。",
+    "storage_desc": "キャッシュフォルダと上限。上限は次回起動時に適用されます。",
+    "read_cache_max": "ページキャッシュの上限",
+    "read_cache_hint": "再読をすぐ表示できるよう、原寸ページをディスクに保存します。",
+    "read_cache_usage": "{max} 中 {used} 使用 · {files} ファイル",
+    "thumb_cache_max": "サムネイルキャッシュの上限",
+    "thumb_cache_hint": "表紙とページプレビュー。上限を超えると起動時に古いものから削除します。",
+    "gallery_retention": "未読ギャラリーを忘れるまで",
+    "gallery_retention_hint": "一覧で見ただけのギャラリーをローカル DB から削除します。読んだものやお気に入りは残ります。",
+    "history_retention": "閲覧履歴の保存期間",
+    "history_retention_hint": "古い閲覧履歴はアプリ終了時に削除されます。検索履歴は自動削除されません。",
+    "keep_forever": "無期限",
+    "n_days": "{n} 日",
+    "one_year": "1 年",
+    "danger_zone": "危険な操作",
+    "clear_read_cache": "ページキャッシュを削除",
+    "clear_read_cache_hint": "再読用に保存した原寸ページを削除します。",
+    "clear_read_cache_confirm": "キャッシュした原寸ページをすべて削除しますか？読むときに再ダウンロードされます。",
+    "read_cache_cleared": "ページキャッシュを削除しました（{size} 解放）",
+    "soon": "近日",
+    "network_desc": "プロキシ対応は準備中です。",
+    "downloads_desc": "ダウンロードしたギャラリーの保存先。",
+    "library_folder_hint": "ダウンロードしたギャラリーはここに保存されます。変更後は再起動が必要です。"
   },
   "downloads_page": {
     "title": "ダウンロード",
@@ -298,5 +333,8 @@
     "resume": "再開",
     "cancel": "キャンセル",
     "cancel_confirm": "すべてのダウンロードをキャンセルしますか？"
+  },
+  "placeholder": {
+    "search_instead": "代わりにギャラリーを検索"
   }
 }

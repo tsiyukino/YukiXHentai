@@ -94,7 +94,12 @@
     "download_local": "已在库中",
     "pages_failed": "无法加载页面列表。",
     "open_page": "打开第 {page} 页",
-    "deleted_local": "已从本地库移除"
+    "deleted_local": "已从本地库移除",
+    "n_pages": "{count} 页",
+    "read_progress": "已读到第 {page} 页，共 {total} 页",
+    "continue_page": "继续阅读 · 第 {page} 页",
+    "favorited": "已收藏",
+    "search_tag": "搜索此标签"
   },
   "reader": {
     "page_of": "{current} / {total}",
@@ -170,7 +175,37 @@
     "clearing_cache": "清除中...",
     "cache_cleared": "缓存已清除 — 释放了 {size}",
     "restart_to_apply": "文件夹已保存。重启应用后生效。",
-    "restart_now": "立即重启"
+    "restart_now": "立即重启",
+    "account_desc": "你的 ExHentai 登录。",
+    "signed_in": "已登录",
+    "not_signed_in": "未登录",
+    "signed_in_hint": "会话 Cookie 只保存在这台设备上。",
+    "sign_in_again": "重新登录",
+    "theme_desc": "应用的外观。",
+    "layout_pinned": "布局已固定为预设。",
+    "preference_desc": "语言和常规行为。",
+    "storage_desc": "缓存文件夹和上限。上限会在下次启动时生效。",
+    "read_cache_max": "页面缓存上限",
+    "read_cache_hint": "把原图页面保存在磁盘上，重读时立即显示。",
+    "read_cache_usage": "已用 {used} / {max} · {files} 个文件",
+    "thumb_cache_max": "缩略图缓存上限",
+    "thumb_cache_hint": "封面和页面预览。超过上限时在启动时删除最旧的。",
+    "gallery_retention": "未打开的图库保留",
+    "gallery_retention_hint": "只在列表中滑过的图库会从本地数据库删除。读过或收藏的会保留。",
+    "history_retention": "阅读历史保留",
+    "history_retention_hint": "较早的阅读历史在关闭应用时删除。搜索历史不会自动删除。",
+    "keep_forever": "永久",
+    "n_days": "{n} 天",
+    "one_year": "1 年",
+    "danger_zone": "危险操作",
+    "clear_read_cache": "清除页面缓存",
+    "clear_read_cache_hint": "删除为重读保存的原图页面。",
+    "clear_read_cache_confirm": "删除所有缓存的原图页面？阅读时会重新下载。",
+    "read_cache_cleared": "页面缓存已清除，释放 {size}",
+    "soon": "即将推出",
+    "network_desc": "代理支持即将推出。",
+    "downloads_desc": "下载的图库保存位置。",
+    "library_folder_hint": "下载的图库保存在这里。更改后需要重启。"
   },
   "downloads_page": {
     "title": "下载",
@@ -298,5 +333,8 @@
     "resume": "继续",
     "cancel": "取消",
     "cancel_confirm": "取消所有下载？"
+  },
+  "placeholder": {
+    "search_instead": "改为搜索图库"
   }
 }

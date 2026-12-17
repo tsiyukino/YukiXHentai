@@ -32,7 +32,7 @@
   import FilterPanel from "./FilterPanel.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
-  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
+  import { cardRowHeight, cardRowHeightCompact, LIST_ROW_HEIGHT } from "$lib/utils/layout";
 
   const PAGE_SIZE = 25;
   // Scroll offset handed to the virtual list when it mounts (restored on return to Home,
@@ -783,9 +783,11 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$sortActive ? $sortedGalleries : filteredGalleries}
-        rowHeight={cardRowHeight}
-        columnMinWidth={$cardSize}
-        gap={16}
+        rowHeight={$deviceClass === "phone" ? cardRowHeightCompact : cardRowHeight}
+        columnMinWidth={$deviceClass === "phone" ? 140 : $cardSize}
+        gap={$deviceClass === "phone" ? 10 : 16}
+        padX={$deviceClass === "phone" ? 12 : 32}
+        padY={$deviceClass === "phone" ? 14 : 32}
         buffer={8}
         onScrollNearEnd={handleScrollEnd}
         onVisibleRangeChanged={handleVisibleRangeChanged}
@@ -798,6 +800,7 @@
             {gallery}
             progress={progressMap.get(gallery.gid) ?? null}
             onOpen={handleOpenGallery}
+            compact={$deviceClass === "phone"}
           />
         {/snippet}
         {#snippet footer()}
@@ -1098,10 +1101,10 @@
     height: 100vh;
     background: var(--bg-primary);
     border-left: 1px solid var(--border);
-    box-shadow: -4px 0 24px var(--overlay-bg);
     z-index: 210;
     transform: translateX(100%);
-    transition: transform 0.2s ease;
+    visibility: hidden;
+    transition: transform 0.25s var(--ease-out), visibility 0s linear 0.25s;
     display: flex;
     flex-direction: column;
     overflow-y: auto;
@@ -1109,6 +1112,9 @@
 
   .filter-sidebar.open {
     transform: translateX(0);
+    visibility: visible;
+    box-shadow: var(--shadow-lg);
+    transition: transform 0.25s var(--ease-out), visibility 0s;
   }
 
   /* Phone: filter panel as bottom sheet */
@@ -1123,7 +1129,6 @@
     border-left: none;
     border-top: 1px solid var(--border-strong);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    box-shadow: 0 -4px 24px var(--overlay-bg);
     transform: translateY(100%);
   }
 

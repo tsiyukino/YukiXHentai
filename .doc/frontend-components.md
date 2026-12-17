@@ -1,13 +1,16 @@
 # Frontend Components
-> Last updated: 2026-03-28 (responsive layout: phone/tablet/desktop adaptation, BottomTabBar, MobileTopBar, drawer sidebar, bottom-sheet detail/filter, reader swipe) | Affects: src/lib/components/, src/routes/+page.svelte, src/lib/stores/ui.ts
+> Last updated: 2026-12-17 (design refresh: palette, bundled Inter, detail hero, Settings redesign, compact phone cards, favorites grid) | Affects: src/lib/components/, src/routes/+page.svelte, src/lib/stores/ui.ts
 
 ## Design System
 - **Theming:** CSS custom properties on `:root` with `data-theme` attribute (`"light"` | `"dark"`). All colors use `var(--*)` — no hardcoded colors in components.
-- **Light palette:** `--bg-primary: #ffffff`, `--bg-secondary: #f8f8fa`, `--accent: #7c3aed` (purple).
-- **Dark palette:** `--bg-primary: #111111`, `--bg-secondary: #0f0f0f`, `--accent: #8b5cf6` (lighter purple).
+- **Light palette:** `--bg-primary: #ffffff`, `--bg-secondary: #f6f6f9`, `--text-muted: #868996`, `--accent: #7c3aed` (purple).
+- **Dark palette:** cool neutrals with a hint of violet: `--bg-primary: #111116`, `--bg-secondary: #0b0b0f`, `--card-bg: #15151b`, `--text-muted: #73737f`, `--accent: #8b5cf6`.
+- **Extra tokens:** `--accent-strong-text` (accent colour readable as text on `--accent-subtle`), `--shadow-lg`, `--shadow-card-hover`, `--glass-bg`, `--ease-out` (`cubic-bezier(0.22, 1, 0.36, 1)`).
+- **Font:** Inter Variable bundled with `@fontsource-variable/inter` (imported in `+page.svelte`), so typography is the same on every OS. Falls back to the system UI font.
 - **Semantic vars:** `--danger-border`, `--danger-bg`, `--success-bg`, `--overlay-bg`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`.
-- **Radii:** `--radius-sm: 8px`, `--radius-md: 10px`, `--radius-lg: 12px`.
-- **Shadows:** `--shadow-sm`, `--shadow-md` (lighter in light theme, darker in dark theme).
+- **Radii:** `--radius-sm: 8px`, `--radius-md: 10px`, `--radius-lg: 14px`.
+- **Shadows:** `--shadow-sm`, `--shadow-md`, `--shadow-lg`, `--shadow-card-hover` (lighter in light theme, darker in dark theme).
+- **Brand mark:** gradient (accent → `#c026d3`) rounded square with "Y", shown in the Sidebar, MobileTopBar and Settings → About.
 - **Titlebar:** 32px custom titlebar at top of `.app` (replaces native decorations). `--bg-primary` bg, bottom border, `-webkit-app-region: drag`. Contains `WindowControls` (right-aligned). **Desktop/tablet only** — phone uses `MobileTopBar` instead.
 - **Hover:** Cards use shadow lift (sm→md), not background tint. Nav items use subtle accent-subtle bg.
 - **Active nav:** `background: var(--accent-subtle); color: var(--accent)` — not solid colored block.
@@ -63,9 +66,12 @@
 - **Notes:** Green dot + "Connected" + logout button. Uses i18n.
 
 ## GalleryCard
-- **Props:** `{ gallery: Gallery, progress?: ReadProgress, onOpen?: (gallery) => void, overrideImgSrc?: string, noTagNav?: boolean, deferOffscreen?: boolean (default false) }`
+- **Props:** `{ gallery: Gallery, progress?: ReadProgress, onOpen?: (gallery) => void, overrideImgSrc?: string, noTagNav?: boolean, deferOffscreen?: boolean (default false), compact?: boolean (default false) }`
 - **Events:** none (calls onOpen callback)
-- **Used by:** `GalleryGrid.svelte`
+- **Used by:** `GalleryGrid.svelte`, `SearchPage.svelte`, `FavoritesPage.svelte`
+- **Compact (phone):** 84px info block, no tag row or language badge. Row height: `cardRowHeightCompact` in `utils/layout.ts`.
+- **Reading progress:** A 3px accent bar along the bottom of the cover when `progress` is set and not completed.
+- **Tag click:** starts a new search for that tag (`requestSearch` in `stores/search.ts`) and opens the Search page.
 - **Notes:** Card view. Preview image (3:4 aspect, ~2/3 of card). Category pill + completed badge overlaid on image top. Bottom: info section with FIXED height (8.5rem, overflow hidden) — required for stable virtual scroll positioning. Row 1 = title (2-line clamp, 0.875rem, bold 700). Row 2 = star rating (left), lang badge + page count (right). Row 3 = tag pills (overflow hidden, auto-pushed to bottom, max-height 2.5rem). All single-line fields use `text-overflow: ellipsis` + `overflow: hidden` + `white-space: nowrap`. Tags use `max-width: 120px` with ellipsis. CSS `contain: layout style paint`; `height: 100%` so it fills VirtualGrid's fixed row. `content-visibility: auto` ONLY when `deferOffscreen` (non-virtualized grids, e.g. LocalGalleryCard) — inside VirtualGrid it makes buffered off-screen rows use the intrinsic size and the grid jumps. Row height formula lives in `utils/layout.ts` (`cardRowHeight`) and must match this CSS. Uses `--card-bg`/`--card-border` vars. Hover styles only under `@media (hover: hover)` (no sticky hover on touch). Skeleton placeholder visible until img onload fires; `markIfComplete` action skips the fade when the image is already decoded (re-created while scrolling). Image retry on error (3 attempts with backoff, uses reactive state not DOM manipulation). Shows skeleton when no local thumb_path (remote URLs not used — they require cookies).
 
 ## GalleryListItem
@@ -76,6 +82,7 @@
 
 ## VirtualGrid
 - **Props:** `{ items: any[], rowHeight: number | ((columnWidth) => number), columnMinWidth: number, gap?: number (default 0), buffer?: number (default 8), onScrollNearEnd?: () => void, onVisibleRangeChanged?: (start, end) => void, scrollEndThreshold?: number (default 200), recheckTrigger?: number (default 0), initialScrollTop?: number (default 0), onScrollPositionChange?: (scrollTop) => void, children: snippet(item, index), footer?: snippet }`
+- **Extra props:** `padX?: number (default 32)`, `padY?: number (default 32)` — grid padding, applied inline so the math and the CSS always match. Phone uses 12 / 14 with `columnMinWidth=140`, `gap=10` (two columns).
 - **Used by:** `GalleryGrid.svelte`, `SearchPage.svelte` (card mode)
 - **Notes:** Virtualized CSS grid. Columns are computed in JS and rendered with `repeat(columns, minmax(0,1fr))` + `grid-auto-rows: <rowHeight>px`, so the DOM always matches the virtual math. `rowHeight` as a function receives the real stretched column width (cards with aspect-ratio thumbnails grow with the column; a fixed number made rows drift and the grid jump). Resolved height is rounded to an integer to avoid sub-pixel drift. `onVisibleRangeChanged` fires when the range, the `items` array or `recheckTrigger` changes; it runs `untrack`ed so parent store reads don't re-trigger it. `initialScrollTop` is applied once after mount. Footer is an extra virtual row with fixed small height (`FOOTER_HEIGHT = 64px`), not the full `rowStride`. `dataRows = ceil(items.length / columns)`, `totalRows = dataRows + 1` when footer exists. Spacer height = `dataHeight + footerH + 64` where `dataHeight = dataRows * rowStride - gap`, `footerH = FOOTER_HEIGHT + gap`. Footer rendered as `position: absolute` div with `transform: translateY(footerY)`, height = `FOOTER_HEIGHT`. Footer only rendered when its row index falls within the visible range (`footerVisible` derived). Uses `ResizeObserver` for container width/height. Computes column count from `columnMinWidth` using gap-aware formula. Only renders visible rows ± buffer. Visible items container is `position: absolute` with `will-change: transform`. Scroll container uses `min-height: 0` (required for flex overflow). Scroll handler throttled via `requestAnimationFrame`. `recheckTrigger` prop: increment to force scroll-proximity recheck. `$effect` re-checks scroll proximity on `items.length` or `recheckTrigger` change — snapshots distance-from-bottom synchronously before rAF to handle the case where appended items grow the spacer before measurement. Uses `Math.ceil` on distance calculation to handle subpixel rounding. Uses `item.gid` as {#each} key.
 
@@ -113,6 +120,8 @@
   - **First-batch failure:** `.pages-error` block with a Retry button (`session.retry()`) instead of an endless skeleton.
   - **Opening the reader:** `openReader(startPage?)` sets `readerGallery` to `{ gid, token, title, pages: [], total_pages: session.totalPages }` and `readerPage`. The reader reads pages from the session, not from `pages`.
   - **Closing:** `releaseGallerySession()` pauses the session (`setActiveDetailGallery(null)`) unless the reader is taking over. The session itself is kept until another gallery is opened.
+  - **Hero:** Blurred cover backdrop (fades out downward), cover with shadow, category pill, title, Japanese title, uploader · date, stat pills (rating, pages, size, language) and a reading progress bar when there is saved progress. Actions sit under the hero: Read ("Continue · p.N" when there is unfinished progress), Download / Delete, Favorite ("Favorited" with the folder colour), Search similar (artist tags, else group tags, else the title without bracketed parts). On the phone sheet, Read spans the full width and the others share a 3-column row.
+  - **Tags:** Grouped by namespace; clicking a tag starts a search for it (`requestSearch`) and closes the detail. Local galleries show static chips.
   - **Feedback:** Download/delete/sync results are shown with `toast()`; destructive actions (remove from library) ask through `confirmDialog()`. Rating is shown with `StarRating`.
   - Action buttons: Read, Download*, Favorite*, Rate*, Search Similar* (*disabled placeholders). Escape: closes entirely in full-page mode (same as back button), closes in panel mode.
   - **z-index:** Collapsed overlay 500, panel 510. Full-page mode: `z-index: auto` (position static). `FavoriteDialog` uses z-index 600/601 to ensure it always renders above the detail panel regardless of mode.
@@ -127,7 +136,7 @@
 - **Modes:** Page mode and scroll mode (`readerMode`), reading direction LTR/RTL (`readerDirection`) and fit screen / fit width (`readerFit`). All three persist in localStorage. Scroll mode finds the current page by binary search over page offsets on scroll and loads pages through a per-page IntersectionObserver rooted at the scroll container.
 - **Zoom (page mode):** Double-click toggles 2.5x at the cursor; Ctrl+wheel zooms at the cursor (max 5x); drag pans while zoomed; pan is clamped to the image. Turning the page resets zoom.
 - **Input:** Click zones (left/right third turn the page, mirrored in RTL; centre toggles controls). Plain wheel turns pages in page mode. Touch swipe turns pages. Keys: Esc (exit zoom, fullscreen, then close), F fullscreen, M mode, arrows, Space (scroll within a tall page, then advance), PageUp/PageDown, Home/End.
-- **Controls:** Header and bottom bar flash on open, then auto-hide after 2.5s of no pointer activity; the cursor hides with them. A small page counter stays visible while controls are hidden. Fullscreen uses `@tauri-apps/api/window` (`setFullscreen`).
+- **Controls:** Header and bottom bar flash on open, then auto-hide; the cursor hides with them. Moving the mouse to the top edge (72px) or bottom edge (~130px) reveals the bars, which hide again 0.9s after the pointer leaves the edge. Bars toggled on with a centre click stay until toggled off. A small page counter stays visible while controls are hidden. Fullscreen uses `@tauri-apps/api/window` (`setFullscreen`).
 - **Preview strip:** Thumbnails for every page, each registered with an IntersectionObserver rooted at the strip (`node.closest`), requesting thumbnails through `session.requestThumb` / `session.dropThumb`. The strip keeps the current page centred.
 - **Progress:** Reading progress is saved 800ms after the page settles and on close.
 - **Rate limits:** A `rate_limited` download event shows a toast instead of a silent stall.
@@ -164,7 +173,12 @@
 ## SettingsPage
 - **Props:** none
 - **Used by:** `+page.svelte` (settings nav)
-- **Notes:** Left nav + content area. Sections: Account, Theme, Preference, Storage, Network, Downloads, About. Account section mirrors `LoginForm` login UX: `settingsUseWebview=true` shows browser login button (calls `open_login_window`, listens for `webview-login-cookies`); toggle switches to manual three-field cookie form. Event listener cleaned up via `onDestroy`.
+- **Notes:** Left nav with icons + content column (max 760px). Phone: the nav becomes a horizontal tab strip and rows stack. Each section is a header + grouped cards of rows (label and hint on the left, control on the right). Sections: Account, Theme, Preference, Storage, Network (disabled, "Soon"), Downloads, About.
+  - **Account:** status card (avatar, Signed in / Not signed in, Logout). The sign-in form (browser login via `open_login_window` + `webview-login-cookies`, or manual cookies) shows when signed out or after "Sign in again".
+  - **Theme:** colour scheme picker with previews, view mode and layout preset as segmented controls, card and preview size sliders.
+  - **Storage:** cache folder (Browse uses the dialog plugin's folder picker), page cache limit with usage bar, thumbnail cache limit (`set_thumb_cache_max_mb`), forget unopened galleries after N days (`set_gallery_retention_days`), reading history retention, and a Danger zone with Clear page cache / Clear cache (both confirmed with `confirmDialog`).
+  - **Downloads:** library folder with Browse / Reset.
+  - Slider changes are saved 400ms after they settle. Results and errors are shown as toasts. Folder changes offer "Restart now".
 
 ## HistoryPage
 - **Props:** none
@@ -230,7 +244,11 @@
 
 ## PlaceholderPage
 - **Props:** `{ titleKey: string, messageKey: string, icon?: string }`
-- **Used by:** `+page.svelte` (popular, favorites, watched, downloads pages)
+- **Used by:** `+page.svelte` (popular, watched pages)
+- **Notes:** Large accent icon tile, "Soon" pill, title, message and a "Search galleries instead" button. The Sidebar marks these pages with a "Soon" pill too.
+
+## FavoritesPage
+- **Notes:** Folder tabs (horizontal strip; mouse wheel scrolls it sideways; right edge fades) above a responsive grid of `GalleryCard`s (`--card-min` = `cardSize`, 140px compact cards on phone). Paged with Load more.
 
 ## Performance patterns
 - **CSS containment:** All cards/list items use `contain: layout style paint` + `content-visibility: auto`.

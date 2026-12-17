@@ -78,14 +78,14 @@ Config file: `{platform_config_dir}/yukixhentai/config.toml`
 - **Default:** `1024`
 - **Range:** 128–8192
 - **Used by:** `lib.rs` → `maintenance::run`
-- **Notes:** Cap for `thumbs/` + `page-thumbs/` together. At startup, least recently used files are deleted until the total is under 90% of the cap; DB `thumb_path`s pointing at deleted files are reset. Config-file only (no IPC).
+- **Notes:** Cap for `thumbs/` + `page-thumbs/` together. At startup, least recently used files are deleted until the total is under 90% of the cap; DB `thumb_path`s pointing at deleted files are reset. Set from Settings → Storage via `get_storage_limits` / `set_thumb_cache_max_mb`.
 
 ### storage.gallery_retention_days
 - **Type:** `i64`
 - **Default:** `30`
 - **Range:** 1–365
 - **Used by:** `lib.rs` → `maintenance::run` (`db::prune_stale_galleries`)
-- **Notes:** Browse galleries whose `updated_at` is older than this are deleted at startup, unless they have reading progress, reading sessions or a cloud favorite, or are local. Config-file only (no IPC).
+- **Notes:** Browse galleries whose `updated_at` is older than this are deleted at startup, unless they have reading progress, reading sessions or a cloud favorite, or are local. Set from Settings → Storage via `get_storage_limits` / `set_gallery_retention_days`.
 
 ## [history] section
 

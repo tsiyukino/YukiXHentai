@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "$lib/i18n";
+  import { navigateTo } from "$lib/stores/navigation";
 
   let {
     titleKey,
@@ -29,8 +30,10 @@
         <svg width="48" height="48" viewBox="0 0 48 48" fill="none"><rect x="6" y="10" width="36" height="28" rx="4" stroke="currentColor" stroke-width="2"/><path d="M6 20h36M18 10v28" stroke="currentColor" stroke-width="2" opacity="0.3"/></svg>
       {/if}
     </div>
+    <span class="soon">{$t("settings.soon")}</span>
     <h2>{$t(titleKey)}</h2>
     <p>{$t(messageKey)}</p>
+    <button class="go" onclick={() => navigateTo("search")}>{$t("placeholder.search_instead")}</button>
   </div>
 </div>
 
@@ -53,8 +56,44 @@
   }
 
   .placeholder-icon {
-    opacity: 0.15;
-    margin-bottom: 0.75rem;
+    width: 96px;
+    height: 96px;
+    border-radius: 28px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 0.5rem;
+    color: var(--accent-strong-text);
+    background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--accent) 28%, transparent), var(--accent-subtle) 70%);
+    box-shadow: 0 18px 50px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  .soon {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent-strong-text);
+    background: var(--accent-subtle);
+  }
+
+  .go {
+    margin-top: 0.75rem;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .go:hover { background: var(--bg-hover); }
   }
 
   h2 {

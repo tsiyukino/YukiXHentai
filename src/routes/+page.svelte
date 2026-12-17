@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "@fontsource-variable/inter";
   import { onMount } from "svelte";
   import { t } from "$lib/i18n";
   import { getAuthStatus } from "$lib/api/auth";
@@ -127,77 +128,88 @@
 <style>
   :root,
   :root[data-theme="light"] {
-    /* ── Light design palette (reference-matched) ────────── */
+    /* ── Light palette ───────────────────────────────────── */
     --bg-primary: #ffffff;
-    --bg-secondary: #f8f8fa;
-    --bg-tertiary: #f0f0f4;
-    --bg-elevated: #eeeef2;
-    --bg-hover: #f0f0f4;
-    --text-primary: #1a1a2e;
-    --text-secondary: #6b7280;
-    --text-muted: #9ca3af;
+    --bg-secondary: #f6f6f9;
+    --bg-tertiary: #efeff4;
+    --bg-elevated: #e9e9f0;
+    --bg-hover: #f0f0f5;
+    --text-primary: #17171f;
+    --text-secondary: #5b5d6b;
+    --text-muted: #868996;
     --accent: #7c3aed;
     --accent-hover: #6d28d9;
-    --accent-subtle: rgba(124, 58, 237, 0.08);
-    --border: #f0f0f4;
-    --border-strong: #e5e7eb;
-    --green: #22c55e;
-    --red: #ef4444;
+    --accent-subtle: rgba(124, 58, 237, 0.09);
+    --accent-strong-text: #6d28d9;
+    --border: #ececf2;
+    --border-strong: #dfdfe7;
+    --green: #16a34a;
+    --red: #e5484d;
     --yellow: #f59e0b;
     --card-bg: #ffffff;
-    --card-border: #f0f0f4;
-    --card-border-hover: #d1d5db;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06);
+    --card-border: #e9e9f0;
+    --card-border-hover: #cfcfdb;
+    --shadow-sm: 0 1px 2px rgba(20, 20, 40, 0.05);
+    --shadow-md: 0 4px 14px rgba(20, 20, 40, 0.08);
+    --shadow-lg: 0 18px 48px rgba(20, 20, 40, 0.16);
+    --shadow-card-hover: 0 10px 28px rgba(20, 20, 40, 0.12);
     --radius-sm: 8px;
     --radius-md: 10px;
-    --radius-lg: 12px;
-    --scrollbar-thumb: #d1d5db;
-    --scrollbar-thumb-hover: #9ca3af;
-    --overlay-bg: rgba(0, 0, 0, 0.2);
+    --radius-lg: 14px;
+    --scrollbar-thumb: #d4d4de;
+    --scrollbar-thumb-hover: #a8a8b8;
+    --overlay-bg: rgba(15, 15, 30, 0.28);
+    --glass-bg: rgba(255, 255, 255, 0.78);
     --danger-border: #fecaca;
     --danger-bg: #fef2f2;
     --success-bg: #f0fdf4;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   :root[data-theme="dark"] {
-    /* ── Dark design palette ──────────────────────────────── */
-    --bg-primary: #111111;
-    --bg-secondary: #0f0f0f;
-    --bg-tertiary: #1a1a1a;
-    --bg-elevated: #222222;
-    --bg-hover: #252525;
-    --text-primary: #e8e8e8;
-    --text-secondary: #999999;
-    --text-muted: #666666;
+    /* ── Dark palette: cool neutrals with a hint of violet ── */
+    --bg-primary: #111116;
+    --bg-secondary: #0b0b0f;
+    --bg-tertiary: #1a1a22;
+    --bg-elevated: #22222c;
+    --bg-hover: #1f1f28;
+    --text-primary: #ececf1;
+    --text-secondary: #a3a3b0;
+    --text-muted: #73737f;
     --accent: #8b5cf6;
     --accent-hover: #7c3aed;
-    --accent-subtle: rgba(139, 92, 246, 0.12);
-    --border: #1e1e1e;
-    --border-strong: #2a2a2a;
+    --accent-subtle: rgba(139, 92, 246, 0.14);
+    --accent-strong-text: #a78bfa;
+    --border: #1d1d25;
+    --border-strong: #2b2b36;
     --green: #22c55e;
-    --red: #ef4444;
-    --yellow: #f59e0b;
-    --card-bg: #1a1a1a;
-    --card-border: #1e1e1e;
-    --card-border-hover: #333333;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.2);
-    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.3);
-    --scrollbar-thumb: #333333;
-    --scrollbar-thumb-hover: #444444;
-    --overlay-bg: rgba(0, 0, 0, 0.6);
-    --danger-border: rgba(239, 68, 68, 0.3);
-    --danger-bg: rgba(239, 68, 68, 0.1);
+    --red: #f0565b;
+    --yellow: #f5a524;
+    --card-bg: #15151b;
+    --card-border: #22222b;
+    --card-border-hover: #3a3a48;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.35);
+    --shadow-lg: 0 22px 60px rgba(0, 0, 0, 0.55);
+    --shadow-card-hover: 0 12px 32px rgba(0, 0, 0, 0.45);
+    --scrollbar-thumb: #2f2f3a;
+    --scrollbar-thumb-hover: #474756;
+    --overlay-bg: rgba(4, 4, 8, 0.62);
+    --glass-bg: rgba(17, 17, 22, 0.78);
+    --danger-border: rgba(240, 86, 91, 0.32);
+    --danger-bg: rgba(240, 86, 91, 0.1);
     --success-bg: rgba(34, 197, 94, 0.1);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   :global(body) {
     margin: 0;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-size: 14px;
     line-height: 1.5;
     color: var(--text-primary);
     background-color: var(--bg-secondary);
+    font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -274,7 +286,7 @@
 
   /* Phone: enforce minimum touch targets on all interactive elements */
   @media (max-width: 599px) {
-    :global(button:not(.thumb-item):not(.preset-btn):not(.scope-tab):not(.tag-pill):not(.cat-chip):not(.input-clear):not(.quick-filter-clear):not(.history-clear):not(.advanced-toggle)) {
+    :global(button:not(.thumb-item):not(.preset-btn):not(.scope-tab):not(.tag-pill):not(.cat-chip):not(.input-clear):not(.quick-filter-clear):not(.history-clear):not(.advanced-toggle):not(.tag-chip):not(.segmented-btn)) {
       min-height: 44px;
     }
     :global(input[type="text"], input[type="number"], input[type="password"]) {

@@ -3,10 +3,6 @@
 
   // Footer is rendered as an extra row with a small fixed height (not the full rowStride).
   const FOOTER_HEIGHT = 64;
-  // Horizontal padding of the visible grid (2rem on each side). Must match the CSS below.
-  const PAD_X = 32;
-  // Vertical padding above the first row / below the footer.
-  const PAD_Y = 32;
 
   let {
     items,
@@ -22,6 +18,8 @@
     onScrollPositionChange,
     children,
     footer,
+    padX = 32,
+    padY = 32,
   }: {
     items: any[];
     /** Row height in px, or a function of the actual (stretched) column width.
@@ -41,7 +39,14 @@
     onScrollPositionChange?: (scrollTop: number) => void;
     children: (item: any, index: number) => any;
     footer?: () => any;
+    /** Horizontal padding of the grid (applied inline, so math and CSS match). */
+    padX?: number;
+    /** Padding above the first row / below the footer. */
+    padY?: number;
   } = $props();
+
+  const PAD_X = $derived(padX);
+  const PAD_Y = $derived(padY);
 
   let container: HTMLDivElement | undefined = $state(undefined);
   let scrollTop = $state(0);
@@ -188,7 +193,7 @@
   <div class="virtual-grid-spacer" style="height:{spacerHeight}px">
     <div
       class="virtual-grid-visible"
-      style="transform:translateY({offsetY}px);grid-template-columns:repeat({columns}, minmax(0, 1fr));grid-auto-rows:{resolvedRowHeight}px;gap:{gap}px"
+      style="padding:0 {PAD_X}px;transform:translateY({offsetY}px);grid-template-columns:repeat({columns}, minmax(0, 1fr));grid-auto-rows:{resolvedRowHeight}px;gap:{gap}px"
     >
       {#each visibleItems as { item, index } (item?.gid ?? index)}
         {@render children(item, index)}
@@ -223,7 +228,6 @@
     top: 0;
     left: 0;
     right: 0;
-    padding: 0 2rem;
     will-change: transform;
   }
 

@@ -2170,6 +2170,51 @@ pub async fn set_history_retention_days(
     Ok(())
 }
 
+/// Thumbnail cache cap and how long unread browse galleries are kept.
+#[derive(serde::Serialize)]
+pub struct StorageLimits {
+    pub thumb_cache_max_mb: u64,
+    pub gallery_retention_days: i64,
+}
+
+/// Get the startup-maintenance limits (thumbnail cache cap, gallery retention).
+#[tauri::command]
+pub async fn get_storage_limits(
+    config_state: State<'_, ConfigState>,
+) -> Result<StorageLimits, String> {
+    let config = config_state.config.lock().map_err(|e| e.to_string())?;
+    Ok(StorageLimits {
+        thumb_cache_max_mb: config.storage.thumb_cache_max_mb,
+        gallery_retention_days: config.storage.gallery_retention_days,
+    })
+}
+
+/// Set the thumbnail cache cap in MB (128–8192). Applied at the next startup trim.
+#[tauri::command]
+pub async fn set_thumb_cache_max_mb(
+    max_mb: u64,
+    config_state: State<'_, ConfigState>,
+) -> Result<(), String> {
+    {
+        let mut config = config_state.config.lock().map_err(|e| e.to_string())?;
+        config.storage.thumb_cache_max_mb = max_mb.clamp(128, 8192);
+    }
+    config_state.save()
+}
+
+/// Set how many days unread browse galleries are kept (1–365). Applied at the next startup.
+#[tauri::command]
+pub async fn set_gallery_retention_days(
+    days: i64,
+    config_state: State<'_, ConfigState>,
+) -> Result<(), String> {
+    {
+        let mut config = config_state.config.lock().map_err(|e| e.to_string())?;
+        config.storage.gallery_retention_days = days.clamp(1, 365);
+    }
+    config_state.save()
+}
+
 // ── Local gallery commands ────────────────────────────────────────────────
 
 /// Get a page of locally-imported galleries.

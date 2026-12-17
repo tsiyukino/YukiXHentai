@@ -5,9 +5,9 @@
   import type { FavoriteFolder } from "$lib/api/favorites";
   import { onThumbnailsReadyBatched, applyThumbPaths, type Gallery } from "$lib/api/galleries";
   import { createThumbRequester } from "$lib/utils/thumbRequests";
-  import { convertFileSrc } from "@tauri-apps/api/core";
   import { detailGallery, detailOpenedAsLocal } from "$lib/stores/detail";
-  import { categoryColor } from "$lib/utils/category";
+  import GalleryCard from "./GalleryCard.svelte";
+  import { cardSize, deviceClass } from "$lib/stores/ui";
 
   let galleries = $state<Gallery[]>([]);
   let folders = $state<FavoriteFolder[]>([]);
@@ -129,7 +129,7 @@
 
 <div class="favorites-page">
   <!-- Folder tabs -->
-  <div class="folder-tabs">
+  <div class="folder-tabs" onwheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.currentTarget.scrollLeft += e.deltaY; } }}>
     <button
       class="folder-tab"
       class:active={selectedFavcat === null}
@@ -174,25 +174,11 @@
         <p>{$t("favorites_page.empty")}</p>
       </div>
     {:else}
-      <div class="gallery-list">
+      <div class="fav-grid" class:compact={$deviceClass === "phone"} style="--card-min: {$deviceClass === "phone" ? 140 : $cardSize}px">
         {#each galleries as gallery (gallery.gid)}
-          <button class="gallery-row" data-gid={gallery.gid} onclick={() => openDetail(gallery)}>
-            <div class="thumb-wrap">
-              {#if gallery.thumb_path}
-                <img src={convertFileSrc(gallery.thumb_path)} alt={gallery.title} />
-              {:else}
-                <div class="thumb-placeholder"></div>
-              {/if}
-            </div>
-            <div class="row-info">
-              <span class="row-title">{gallery.title}</span>
-              <div class="row-meta">
-                <span class="cat-badge" style="background:{categoryColor(gallery.category)}">{gallery.category}</span>
-                <span class="row-pages">{gallery.file_count}p</span>
-                <span class="row-rating">{"★".repeat(Math.round(gallery.rating))}{gallery.rating.toFixed(1)}</span>
-              </div>
-            </div>
-          </button>
+          <div class="gallery-row" data-gid={gallery.gid}>
+            <GalleryCard {gallery} onOpen={openDetail} deferOffscreen compact={$deviceClass === "phone"} />
+          </div>
         {/each}
       </div>
 
@@ -225,6 +211,9 @@
     overflow-x: auto;
     border-bottom: 1px solid var(--border);
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    padding-right: 40px;
   }
 
   .folder-tabs::-webkit-scrollbar { display: none; }
@@ -273,7 +262,7 @@
   .content {
     flex: 1;
     overflow-y: auto;
-    padding: 12px 16px;
+    padding: 0 0 16px;
   }
 
   .center-msg {
@@ -316,89 +305,17 @@
 
   /* ── Gallery list ──────────────────────────────── */
 
-  .gallery-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  .fav-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
+    gap: 16px;
+    padding: 24px 32px 8px;
   }
-
-  .gallery-row {
-    display: flex;
-    gap: 12px;
-    padding: 8px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--card-border);
-    background: var(--card-bg);
-    cursor: pointer;
-    text-align: left;
-    align-items: flex-start;
-    transition: border-color 0.12s, background 0.12s;
+  .fav-grid.compact {
+    gap: 10px;
+    padding: 14px 12px 8px;
   }
-
-  .thumb-wrap {
-    width: 56px;
-    height: 80px;
-    flex-shrink: 0;
-    border-radius: 4px;
-    overflow: hidden;
-    background: var(--bg-tertiary);
-  }
-
-  .thumb-wrap img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .thumb-placeholder {
-    width: 100%;
-    height: 100%;
-    background: var(--bg-elevated);
-  }
-
-  .row-info {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 2px;
-  }
-
-  .row-title {
-    font-size: 0.82rem;
-    font-weight: 500;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    line-height: 1.4;
-  }
-
-  .row-meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .cat-badge {
-    font-size: 0.68rem;
-    font-weight: 600;
-    color: #fff;
-    border-radius: 3px;
-    padding: 1px 6px;
-  }
-
-  .row-pages,
-  .row-rating {
-    font-size: 0.72rem;
-    color: var(--text-muted);
-  }
-
-  /* ── Load more ────────────────────────────────── */
+  .gallery-row { min-width: 0; }
 
   .load-more-wrap {
     display: flex;

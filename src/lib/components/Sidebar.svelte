@@ -172,7 +172,7 @@
     <div class="expanded-content">
       <div class="sidebar-top">
         <div class="brand-row">
-          <span class="brand-name">{$t("app.name")}</span>
+          <span class="brand"><span class="brand-mark" aria-hidden="true">Y</span><span class="brand-name">{$t("app.name")}</span></span>
           {#if $deviceClass === "phone"}
             <button class="collapse-toggle" onclick={closeDrawer} title="Close menu" aria-label="Close menu">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -189,7 +189,7 @@
           <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input
             type="text"
-            placeholder="Search"
+            placeholder={$t("nav.search")}
             bind:this={searchInputEl}
             bind:value={sidebarSearchQuery}
             onkeydown={handleSearchKeydown}
@@ -226,6 +226,9 @@
                   {/if}
                 </span>
                 <span class="nav-label">{$t(item.key)}</span>
+                {#if item.page === "popular" || item.page === "watched"}
+                  <span class="soon-pill">{$t("settings.soon")}</span>
+                {/if}
               </button>
             {/each}
           </div>
@@ -384,6 +387,35 @@
     margin-bottom: 16px;
   }
 
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    font-weight: 800;
+    color: #fff;
+    background: linear-gradient(135deg, var(--accent), #c026d3);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+
+  .soon-pill {
+    margin-left: auto;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--bg-tertiary);
+  }
+
   .brand-name {
     font-size: 0.95rem;
     font-weight: 700;
@@ -444,7 +476,7 @@
   .nav-sections {
     flex: 1;
     overflow-y: auto;
-    padding: 8px 12px;
+    padding: 18px 12px 8px;
     display: flex;
     flex-direction: column;
     gap: 20px;
