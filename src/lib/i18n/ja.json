@@ -28,6 +28,7 @@
     "use_credentials": "ブラウザでサインインに切り替える"
   },
   "gallery": {
+    "refresh": "更新",
     "count": "{count} 件のギャラリー",
     "filtered": "フィルター中",
     "no_match": "フィルター条件に一致するギャラリーがありません。",

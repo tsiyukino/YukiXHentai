@@ -13,5 +13,6 @@
   {gallery}
   overrideImgSrc={imgSrc}
   noTagNav={true}
+  deferOffscreen={true}
   onOpen={(g) => { $localDetailGallery = g; }}
 />

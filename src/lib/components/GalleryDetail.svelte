@@ -665,7 +665,8 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && gallery && !showMetadataEditor) {
+    // Let an open dialog consume Escape first; it must not also close the panel.
+    if (e.key === "Escape" && gallery && !showMetadataEditor && !showFavDialog) {
       if (fullPage) {
         handleCollapse();
       } else {
@@ -927,17 +928,18 @@
   .detail-overlay {
     position: fixed;
     inset: 0;
+    top: var(--titlebar-h, 0px);
     background: var(--overlay-bg);
     z-index: 500;
   }
 
   .detail-panel {
     position: fixed;
-    top: 0;
+    top: var(--titlebar-h, 0px);
     right: 0;
     width: 520px;
     max-width: 95vw;
-    height: 100vh;
+    height: calc(100vh - var(--titlebar-h, 0px));
     background: var(--bg-primary);
     border-left: 1px solid var(--border);
     box-shadow: -4px 0 24px var(--overlay-bg);

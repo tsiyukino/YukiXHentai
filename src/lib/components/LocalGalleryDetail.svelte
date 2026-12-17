@@ -134,7 +134,7 @@
           {#if imgSrc}
             <img src={imgSrc} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
           {:else if pages.length > 0}
-            <img src={convertFileSrc(pages[0].filePath)} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
+            <img src={convertFileSrc(pages[0].file_path)} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
           {/if}
         </div>
         <div class="top-info">

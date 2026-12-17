@@ -1,8 +1,17 @@
+<script module lang="ts">
+  // Home feed view state that must survive navigating to another page and back.
+  // The gallery list itself lives in the `galleries` store and the paging cursor
+  // lives in the backend, so only these few view-local values need keeping.
+  let savedScrollTop = 0;
+  let savedHasMoreRemote = true;
+  let savedIsOffline = false;
+</script>
+
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { t } from "$lib/i18n";
-  import { syncNextPage, resetSyncCursor, searchGalleries, getGalleries, onThumbnailReady, startEnrichment, onGalleryEnriched, downloadThumbnailsForGids } from "$lib/api/galleries";
+  import { syncNextPage, resetSyncCursor, searchGalleries, getGalleries, onThumbnailsReadyBatched, applyThumbPaths, startEnrichment, onGalleryEnriched, downloadThumbnailsForGids } from "$lib/api/galleries";
   import type { Gallery } from "$lib/api/galleries";
   import { getReadProgressBatch } from "$lib/api/reader";
   import type { ReadProgress } from "$lib/api/reader";
@@ -22,8 +31,12 @@
   import FilterPanel from "./FilterPanel.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
+  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
 
   const PAGE_SIZE = 25;
+  // Scroll offset handed to the virtual list when it mounts (restored on return to Home,
+  // reset to 0 whenever the feed is rebuilt).
+  let restoreScrollTop = $state(savedScrollTop);
   const SKELETON_INITIAL = 16;
   const OFFLINE_TIMEOUT_MS = 3000;
 
@@ -130,21 +143,14 @@
   let unlisteners: (() => void)[] = [];
 
   onMount(async () => {
-    // Listen for thumbnail-ready events — update the specific gallery's thumb_path.
-    const unlistenThumb = await onThumbnailReady((event) => {
-      const idx = $galleries.findIndex(g => g.gid === event.gid);
-      if (idx >= 0) {
-        const updated = [...$galleries];
-        updated[idx] = { ...updated[idx], thumb_path: event.path };
-        $galleries = updated;
-      }
+    // Listen for thumbnail-ready events (coalesced per frame) — patch thumb_path
+    // in one pass instead of copying the whole list once per thumbnail.
+    const unlistenThumb = await onThumbnailsReadyBatched((paths) => {
+      const updated = applyThumbPaths($galleries, paths);
+      if (updated !== $galleries) $galleries = updated;
       // Also patch sortedUnfiltered so sorted view stays up-to-date.
-      const sidx = sortedUnfiltered.findIndex(g => g.gid === event.gid);
-      if (sidx >= 0) {
-        const su = [...sortedUnfiltered];
-        su[sidx] = { ...su[sidx], thumb_path: event.path };
-        sortedUnfiltered = su;
-      }
+      const su = applyThumbPaths(sortedUnfiltered, paths);
+      if (su !== sortedUnfiltered) sortedUnfiltered = su;
     });
     unlisteners.push(unlistenThumb);
 
@@ -167,15 +173,38 @@
     unlisteners.push(unlistenEnriched);
 
     if ($searchActive) {
+      savedScrollTop = 0;
       await loadSearchResults();
       initialLoading = false;
+    } else if ($galleries.length > 0 && !savedIsOffline) {
+      // Returning to Home from another page: keep the feed, its paging cursor and
+      // the scroll position instead of wiping everything and re-downloading page 1.
+      hasMoreRemote = savedHasMoreRemote;
+      initialLoading = false;
+      lastSyncEndTime = Date.now();
+      loadProgress($galleries);
     } else {
+      savedScrollTop = 0;
       $galleries = [];
       await startFreshSync();
     }
   });
 
+  /** Explicit refresh (toolbar button): drop the feed and fetch page 1 again. */
+  function refreshFeed() {
+    if (syncInFlight || $sortFetchProgress.fetching) return;
+    clearSort();
+    savedScrollTop = 0;
+    restoreScrollTop = 0;
+    consecutiveErrors = 0;
+    initialLoading = true;
+    $galleries = [];
+    startFreshSync();
+  }
+
   onDestroy(() => {
+    savedHasMoreRemote = hasMoreRemote;
+    savedIsOffline = isOffline;
     for (const unlisten of unlisteners) unlisten();
     if (filterDebounceTimer) clearTimeout(filterDebounceTimer);
     if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
@@ -483,6 +512,8 @@
   function handleFilterClear() {
     $searchActive = false;
     filterOpen = false;
+    savedScrollTop = 0;
+    restoreScrollTop = 0;
     initialLoading = true;
     $galleries = [];
     startFreshSync();
@@ -594,6 +625,8 @@
   }
 
   function toggleViewMode() {
+    savedScrollTop = 0; // card and list offsets are not interchangeable
+    restoreScrollTop = 0;
     $viewMode = $viewMode === "cards" ? "list" : "cards";
   }
 </script>
@@ -667,6 +700,17 @@
             </button>
           {/if}
         </div>
+      {/if}
+      {#if !$searchActive}
+        <button
+          class="tool-btn icon-only"
+          onclick={refreshFeed}
+          disabled={initialLoading || syncInFlight}
+          title={$t("gallery.refresh")}
+          aria-label={$t("gallery.refresh")}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class:spinning={initialLoading || syncingMore}><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
       {/if}
       <button class="tool-btn icon-only" onclick={toggleViewMode} title={$viewMode === "cards" ? $t("settings.list") : $t("settings.cards")}>
         {#if $viewMode === "cards"}
@@ -780,13 +824,15 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$sortActive ? $sortedGalleries : filteredGalleries}
-        rowHeight={Math.round($cardSize * (4/3) + 138)}
+        rowHeight={cardRowHeight}
         columnMinWidth={$cardSize}
         gap={16}
         buffer={8}
         onScrollNearEnd={handleScrollEnd}
         onVisibleRangeChanged={handleVisibleRangeChanged}
         {recheckTrigger}
+        initialScrollTop={$searchActive ? 0 : restoreScrollTop}
+        onScrollPositionChange={(top) => { if (!$searchActive && !$sortActive) savedScrollTop = top; }}
       >
         {#snippet children(gallery, _index)}
           <GalleryCard
@@ -804,12 +850,14 @@
     {:else}
       <VirtualList
         items={$sortActive ? $sortedGalleries : filteredGalleries}
-        rowHeight={72}
+        rowHeight={LIST_ROW_HEIGHT}
         gap={5}
         buffer={20}
         onScrollNearEnd={handleScrollEnd}
         onVisibleRangeChanged={handleVisibleRangeChanged}
         {recheckTrigger}
+        initialScrollTop={$searchActive ? 0 : restoreScrollTop}
+        onScrollPositionChange={(top) => { if (!$searchActive && !$sortActive) savedScrollTop = top; }}
       >
         {#snippet children(gallery, _index)}
           <GalleryListItem
@@ -889,6 +937,14 @@
     font-weight: 500;
     cursor: pointer;
     transition: background 0.1s, color 0.1s;
+  }
+
+  .spinning {
+    animation: tool-spin 0.8s linear infinite;
+  }
+
+  @keyframes tool-spin {
+    to { transform: rotate(360deg); }
   }
 
   .tool-btn.icon-only {

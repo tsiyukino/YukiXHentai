@@ -3,7 +3,7 @@
   import { t } from "$lib/i18n";
   import { fetchFavorites, folderColor } from "$lib/api/favorites";
   import type { FavoriteFolder } from "$lib/api/favorites";
-  import { downloadThumbnailsForGids, onThumbnailReady, type Gallery } from "$lib/api/galleries";
+  import { downloadThumbnailsForGids, onThumbnailsReadyBatched, applyThumbPaths, type Gallery } from "$lib/api/galleries";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { detailGallery, detailOpenedAsLocal } from "$lib/stores/detail";
   import { categoryColor } from "$lib/utils/category";
@@ -82,12 +82,9 @@
 
   onMount(async () => {
     setupThumbObserver();
-    unlistenThumb = await onThumbnailReady((event) => {
-      const idx = galleries.findIndex(g => g.gid === event.gid);
-      if (idx >= 0) {
-        galleries[idx] = { ...galleries[idx], thumb_path: event.path };
-        galleries = [...galleries];
-      }
+    unlistenThumb = await onThumbnailsReadyBatched((paths) => {
+      const updated = applyThumbPaths(galleries, paths);
+      if (updated !== galleries) galleries = updated;
     });
     load(null, null);
   });

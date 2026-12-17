@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, untrack } from "svelte";
   import { slide } from "svelte/transition";
   import Slider from "./Slider.svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -101,6 +101,9 @@
 
   onDestroy(() => {
     alive = false;
+    if (preloadTimer) clearTimeout(preloadTimer);
+    if (progressTimer) clearTimeout(progressTimer);
+    if (thumbRequestTimer) clearTimeout(thumbRequestTimer);
     unsubs.forEach((u) => u());
     setThumbReadyCallback(null);
     window.removeEventListener("keydown", handleKeydown);
@@ -179,19 +182,53 @@
     stripEl.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
   });
 
-  // Preload strategy: current (urgent), +1..+3 (preload), -1 (behind)
+  // Preload strategy: current (urgent), +1..+3 (preload), -1 (behind).
+  //
+  // Debounced: dragging the page slider or holding an arrow key changes
+  // currentPage dozens of times per second. Without the debounce every
+  // intermediate page (and its 4 neighbours) was queued for a full-size
+  // download, and the backend queue is FIFO + rate-limited, so the page the
+  // user actually stopped on waited behind all of them (often timing out).
+  const PRELOAD_DEBOUNCE_MS = 120;
+  let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastPreloadAt = 0;
   $effect(() => {
-    if (gallery && mode === "page" && alive) {
+    if (!(gallery && mode === "page" && alive)) return;
+    const page = currentPage;
+    const run = () => {
+      preloadTimer = null;
+      lastPreloadAt = Date.now();
+      if (!alive || !gallery || mode !== "page") return;
       // Urgent: current page.
-      loadImage(currentPage);
+      loadImage(page);
       // Preload ahead: next 3 pages.
       for (let i = 1; i <= 3; i++) {
-        if (currentPage + i < totalPages) loadImage(currentPage + i);
+        if (page + i < totalPages) loadImage(page + i);
       }
       // Preload behind: previous page.
-      if (currentPage - 1 >= 0) loadImage(currentPage - 1);
+      if (page - 1 >= 0) loadImage(page - 1);
+    };
+    if (preloadTimer) clearTimeout(preloadTimer);
+    // A single, isolated page turn loads immediately; rapid changes are coalesced.
+    if (Date.now() - lastPreloadAt > PRELOAD_DEBOUNCE_MS * 2) {
+      // untrack: loadImage reads/writes per-page state that must not become
+      // dependencies of this effect (it would re-run on every download).
+      untrack(run);
+    } else {
+      preloadTimer = setTimeout(run, PRELOAD_DEBOUNCE_MS);
     }
   });
+
+  /** Ask the webview to decode an image ahead of time so flipping to it
+   *  doesn't show a blank frame while a large page decodes. */
+  function warmDecode(src: string) {
+    try {
+      const im = new Image();
+      im.decoding = "async";
+      im.src = src;
+      im.decode?.().catch(() => {});
+    } catch { /* best effort */ }
+  }
 
   $effect(() => {
     if (gallery) {
@@ -229,7 +266,9 @@
     }
 
     if (entry.image_path) {
-      loadedImages[pageIdx] = convertFileSrc(entry.image_path);
+      const src = convertFileSrc(entry.image_path);
+      if (pageIdx !== currentPage) warmDecode(src);
+      loadedImages[pageIdx] = src;
       return;
     }
 
@@ -245,7 +284,9 @@
       );
       if (!alive) return;
       tracing_log(`[GalleryReader] READER_IMAGE_LOAD: gid=${gallery.gid} page=${pageIdx} status=SUCCESS`);
-      loadedImages[pageIdx] = convertFileSrc(path);
+      const src = convertFileSrc(path);
+      if (pageIdx !== currentPage) warmDecode(src);
+      loadedImages[pageIdx] = src;
       gallery.pages[pageIdx].image_path = path;
       delete errorPages[pageIdx];
     } catch (err) {
@@ -565,28 +606,41 @@
     });
   });
 
-  function goToPage(idx: number) {
-    if (idx >= 0 && idx < totalPages) {
-      $readerPage = idx;
+  // Progress is persisted at most every PROGRESS_SAVE_MS while paging, and
+  // always on close — not on every single page turn (each save is an IPC + DB write).
+  const PROGRESS_SAVE_MS = 800;
+  let progressTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleSaveProgress(idx: number) {
+    if (progressTimer) clearTimeout(progressTimer);
+    progressTimer = setTimeout(() => {
+      progressTimer = null;
       saveProgress(idx);
+    }, PROGRESS_SAVE_MS);
+  }
+
+  function goToPage(idx: number) {
+    if (idx >= 0 && idx < totalPages && idx !== currentPage) {
+      $readerPage = idx;
+      scheduleSaveProgress(idx);
     }
   }
 
   function handleKeydown(e: KeyboardEvent) {
     if (!gallery) return;
+    if (e.key === "Escape") {
+      // The reader is the top-most layer: don't let the detail panel's own
+      // window Escape handler also run for this key press and close it too.
+      e.stopImmediatePropagation();
+      handleClose();
+      return;
+    }
     if (mode === "page") {
-      if (e.key === "ArrowRight" || e.key === " ") {
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
         e.preventDefault();
         goToPage(currentPage + 1);
-      } else if (e.key === "ArrowLeft") {
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
         goToPage(currentPage - 1);
-      } else if (e.key === "Escape") {
-        handleClose();
-      }
-    } else if (mode === "scroll") {
-      if (e.key === "Escape") {
-        handleClose();
       }
     }
   }
@@ -605,13 +659,13 @@
     }
   }
 
-  async function saveProgress(pageIdx: number) {
-    if (!gallery) return;
-    const isCompleted = pageIdx >= totalPages - 1;
+  async function saveProgress(pageIdx: number, g: GalleryPages | null = gallery, total: number = totalPages) {
+    if (!g) return;
+    const isCompleted = pageIdx >= total - 1;
     const progress: ReadProgress = {
-      gid: gallery.gid,
+      gid: g.gid,
       last_page_read: pageIdx,
-      total_pages: totalPages,
+      total_pages: total,
       last_read_at: Math.floor(Date.now() / 1000),
       is_completed: isCompleted,
     };
@@ -629,13 +683,27 @@
       tracing_log(`[GalleryReader] handleClose: cancelling downloads for gid=${activeGid}`);
       cancelImageDownloads(activeGid).catch(() => {});
     }
-    if (sessionId !== null) {
-      const now = Math.floor(Date.now() / 1000);
-      try {
-        await endReadingSession(sessionId, now, pagesViewed.size);
-      } catch { /* ignore */ }
-    }
-    await saveProgress(currentPage);
+    // Snapshot everything needed for persistence, then close the UI immediately.
+    // Previously the overlay stayed up until two IPC round-trips (+ DB writes)
+    // finished, which made the back button feel unresponsive.
+    if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+    if (preloadTimer) { clearTimeout(preloadTimer); preloadTimer = null; }
+    const closingGallery = gallery;
+    const closingTotal = totalPages;
+    const closingPage = currentPage;
+    const closingSession = sessionId;
+    const closingViewed = pagesViewed.size;
+    const persist = async () => {
+      if (closingSession !== null) {
+        try {
+          await endReadingSession(closingSession, Math.floor(Date.now() / 1000), closingViewed);
+        } catch { /* ignore */ }
+      }
+      await saveProgress(closingPage, closingGallery, closingTotal);
+    };
+    // Fire-and-forget, but issued before any state change so these IPC writes
+    // are queued ahead of anything the reopened detail page sends afterwards.
+    void persist();
     const source = $readerSourceGallery;
     $readerGallery = null;
     $readerPage = 0;
@@ -672,7 +740,7 @@
     pagesViewed.add(pageIdx);
     if (pageIdx > currentPage) {
       $readerPage = pageIdx;
-      saveProgress(pageIdx);
+      scheduleSaveProgress(pageIdx);
     }
   }
 

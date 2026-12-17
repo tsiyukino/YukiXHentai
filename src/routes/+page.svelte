@@ -44,16 +44,23 @@
     ready = true;
   });
 
-  // Keep data-theme attribute in sync with store
+  // Keep data-theme attribute in sync with store, and remember it locally so
+  // app.html can apply it before first paint (no light→dark flash on startup).
   $effect(() => {
     document.documentElement.setAttribute("data-theme", $theme);
+    // app.html sets an inline pre-paint background; hand control back to the CSS vars.
+    document.documentElement.style.backgroundColor = "";
+    try { localStorage.setItem("yx-theme", $theme); } catch {}
   });
 </script>
 
 <div class="app" class:phone={$deviceClass === "phone"} class:tablet={$deviceClass === "tablet"}>
   <!-- Desktop/Tablet: custom titlebar with window controls -->
   {#if $deviceClass !== "phone"}
-    <div class="titlebar">
+    <!-- data-tauri-drag-region: the window is undecorated, so this bar is the only
+         way to move it (and double-click to maximize). -webkit-app-region is an
+         Electron-only property and does nothing in Tauri. -->
+    <div class="titlebar" data-tauri-drag-region>
       <WindowControls />
     </div>
   {/if}
@@ -214,6 +221,26 @@
     box-sizing: border-box;
   }
 
+  :global(html) {
+    background-color: var(--bg-secondary);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* App-like controls: no 300ms double-tap delay, no accidental text selection
+     when clicking quickly, no ghost-dragging of icons. */
+  :global(button),
+  :global([role="button"]),
+  :global(a) {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  :global(img),
+  :global(svg) {
+    -webkit-user-drag: none;
+  }
+
   :global(::-webkit-scrollbar) {
     width: 6px;
   }
@@ -268,8 +295,13 @@
     justify-content: flex-end;
     background: var(--bg-primary);
     border-bottom: 1px solid var(--border);
-    -webkit-app-region: drag;
     z-index: 100;
+  }
+
+  /* Overlays (detail panel) start below the custom titlebar so the window
+     controls stay usable while a panel is open. */
+  .app:not(.phone) {
+    --titlebar-h: 32px;
   }
 
   .app-body {

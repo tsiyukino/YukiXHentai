@@ -10,10 +10,13 @@
     gallery,
     progress,
     onOpen,
+    deferOffscreen = false,
   }: {
     gallery: Gallery;
     progress?: ReadProgress | null;
     onOpen?: (gallery: Gallery) => void;
+    /** Skip rendering work while off-screen. Only for NON-virtualized lists. */
+    deferOffscreen?: boolean;
   } = $props();
 
   let imgSrc = $derived(thumbSrc(gallery.thumb_path, gallery.thumb_url));
@@ -48,6 +51,10 @@
     imgLoaded = true;
   }
 
+  function markIfComplete(node: HTMLImageElement) {
+    if (node.complete && node.naturalWidth > 0) imgLoaded = true;
+  }
+
   function handleImgError() {
     if (imgRetries < MAX_RETRIES && imgSrc) {
       imgRetries++;
@@ -70,6 +77,7 @@
 
 <div
   class="list-item"
+  class:defer-offscreen={deferOffscreen}
   onclick={handleClick}
   role="button"
   tabindex="0"
@@ -78,7 +86,7 @@
   <div class="thumb">
     <div class="thumb-skeleton" class:hidden={imgLoaded}></div>
     {#if displaySrc}
-      <img src={displaySrc} alt={gallery.title} loading="lazy" class:loaded={imgLoaded} onload={handleImgLoad} onerror={handleImgError} />
+      <img src={displaySrc} alt={gallery.title} decoding="async" draggable="false" class:loaded={imgLoaded} use:markIfComplete onload={handleImgLoad} onerror={handleImgError} />
     {/if}
   </div>
   <div class="middle">
@@ -115,15 +123,22 @@
     cursor: pointer;
     transition: background 0.15s, box-shadow 0.15s;
     contain: layout style paint;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 72px;
     border: 1px solid var(--card-border);
     box-shadow: var(--shadow-sm);
+    -webkit-user-select: none;
+    user-select: none;
   }
 
-  .list-item:hover {
-    box-shadow: var(--shadow-md);
-    border-color: var(--card-border-hover);
+  .list-item.defer-offscreen {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 93px;
+  }
+
+  @media (hover: hover) {
+    .list-item:hover {
+      box-shadow: var(--shadow-md);
+      border-color: var(--card-border-hover);
+    }
   }
 
   .thumb {

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { t } from "$lib/i18n";
-  import { currentPage, sidebarCollapsed } from "$lib/stores/navigation";
+  import { currentPage, sidebarCollapsed, navigateTo } from "$lib/stores/navigation";
   import type { NavPage } from "$lib/stores/navigation";
   import { theme, deviceClass, sidebarDrawerOpen } from "$lib/stores/ui";
   import type { Theme } from "$lib/stores/ui";
   import { setTheme } from "$lib/api/reader";
   import { searchQuery, searchResults } from "$lib/stores/search";
+  import { readerGallery } from "$lib/stores/reader";
 
   const navGroups: { label: string; items: { page: NavPage; icon: string; key: string }[] }[] = [
     {
@@ -28,9 +29,25 @@
   ];
 
   let sidebarSearchQuery = $state("");
+  let searchInputEl: HTMLInputElement | undefined = $state(undefined);
+
+  // "/" focuses search (the sidebar shows this shortcut hint). Ignored while
+  // typing in a field or when a modifier is held.
+  function handleGlobalKeydown(e: KeyboardEvent) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ($readerGallery) return; // reader is on top
+    const el = e.target as HTMLElement | null;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    e.preventDefault();
+    if (searchInputEl && searchInputEl.offsetParent !== null) {
+      searchInputEl.focus();
+    } else {
+      navigateTo("search");
+    }
+  }
 
   function navigate(page: NavPage) {
-    $currentPage = page;
+    navigateTo(page);
     // On phone, close the drawer after navigating
     if ($deviceClass === "phone") {
       $sidebarDrawerOpen = false;
@@ -72,6 +89,8 @@
   );
 </script>
 
+<svelte:window onkeydown={handleGlobalKeydown} />
+
 <!-- Phone: overlay drawer with backdrop -->
 {#if $deviceClass === "phone"}
   {#if $sidebarDrawerOpen}
@@ -89,9 +108,12 @@
   <!-- Collapsed icon strip -->
   {#if isCollapsedView}
     <div class="collapsed-strip">
-      <button class="collapse-toggle" onclick={toggleCollapse} title="Expand sidebar">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
-      </button>
+      <!-- Tablet is always an icon rail; an expand button there did nothing. -->
+      {#if $deviceClass === "desktop"}
+        <button class="collapse-toggle" onclick={toggleCollapse} title="Expand sidebar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+        </button>
+      {/if}
 
       {#each navGroups as group}
         {#each group.items as item}
@@ -168,6 +190,7 @@
           <input
             type="text"
             placeholder="Search"
+            bind:this={searchInputEl}
             bind:value={sidebarSearchQuery}
             onkeydown={handleSearchKeydown}
           />

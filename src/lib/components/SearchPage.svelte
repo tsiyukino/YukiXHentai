@@ -3,7 +3,7 @@
   import { get } from "svelte/store";
   import { t } from "$lib/i18n";
   import {
-    searchExhentai, onThumbnailReady, downloadThumbnailsForGids,
+    searchExhentai, onThumbnailsReadyBatched, applyThumbPaths, downloadThumbnailsForGids,
     startEnrichment, onGalleryEnriched, getSearchHistory, clearSearchHistory,
   } from "$lib/api/galleries";
   import type { Gallery, AdvancedSearchOptions, SearchHistoryEntry, TagSuggestion } from "$lib/api/galleries";
@@ -23,6 +23,7 @@
   import GalleryListItem from "./GalleryListItem.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
+  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
   import TagInputAutocomplete from "./TagInputAutocomplete.svelte";
 
   // ── Category definitions ─────────────────────────────────────────────
@@ -425,7 +426,6 @@
   function handleInputFocus() {
     loadHistory();
     showHistory = true;
-    showTagDropdown = false;
   }
 
   function handleInputBlur() {
@@ -477,20 +477,12 @@
   let unlisteners: (() => void)[] = [];
 
   onMount(async () => {
-    const unlistenThumb = await onThumbnailReady((event) => {
-      const idx = $searchResults.findIndex(g => g.gid === event.gid);
-      if (idx >= 0) {
-        const updated = [...$searchResults];
-        updated[idx] = { ...updated[idx], thumb_path: event.path };
-        $searchResults = updated;
-      }
+    const unlistenThumb = await onThumbnailsReadyBatched((paths) => {
+      const updated = applyThumbPaths($searchResults, paths);
+      if (updated !== $searchResults) $searchResults = updated;
       // Also patch sortedUnfiltered so sorted view stays up-to-date.
-      const sidx = sortedUnfiltered.findIndex(g => g.gid === event.gid);
-      if (sidx >= 0) {
-        const su = [...sortedUnfiltered];
-        su[sidx] = { ...su[sidx], thumb_path: event.path };
-        sortedUnfiltered = su;
-      }
+      const su = applyThumbPaths(sortedUnfiltered, paths);
+      if (su !== sortedUnfiltered) sortedUnfiltered = su;
     });
     unlisteners.push(unlistenThumb);
 
@@ -1109,7 +1101,7 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$searchSortActive ? $searchSortedGalleries : filteredResults}
-        rowHeight={Math.round($cardSize * (4/3) + 138)}
+        rowHeight={cardRowHeight}
         columnMinWidth={$cardSize}
         gap={16}
         buffer={8}
@@ -1133,7 +1125,7 @@
     {:else}
       <VirtualList
         items={$searchSortActive ? $searchSortedGalleries : filteredResults}
-        rowHeight={72}
+        rowHeight={LIST_ROW_HEIGHT}
         gap={5}
         buffer={20}
         onScrollNearEnd={handleScrollEnd}

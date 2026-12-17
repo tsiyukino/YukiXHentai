@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, tick, untrack } from "svelte";
 
   // Footer is rendered as an extra item with a small fixed height (not the full rowStride).
   const FOOTER_HEIGHT = 64;
@@ -13,6 +13,8 @@
     onVisibleRangeChanged,
     scrollEndThreshold = 200,
     recheckTrigger = 0,
+    initialScrollTop = 0,
+    onScrollPositionChange,
     children,
     footer,
   }: {
@@ -24,6 +26,10 @@
     onVisibleRangeChanged?: (startIndex: number, endIndex: number) => void;
     scrollEndThreshold?: number;
     recheckTrigger?: number;
+    /** Scroll offset to restore on mount (e.g. when returning to a page). */
+    initialScrollTop?: number;
+    /** Called (rAF-throttled) with the current scrollTop. */
+    onScrollPositionChange?: (scrollTop: number) => void;
     children: (item: any, index: number) => any;
     footer?: () => any;
   } = $props();
@@ -61,11 +67,23 @@
   });
 
   // Notify parent about visible range changes (for viewport-driven thumbnail loading).
+  // The callback runs untracked so stores the parent reads do not re-trigger this effect.
+  let lastStart = -1;
+  let lastEnd = -1;
+  let lastItems: any[] | null = null;
+  let lastTrigger = -1;
   $effect(() => {
-    if (!onVisibleRangeChanged) return;
     const dataStart = Math.min(startIdx, dataCount);
     const dataEnd = Math.min(endIdx, dataCount);
-    onVisibleRangeChanged(dataStart, dataEnd);
+    const list = items;
+    const trig = recheckTrigger;
+    if (!onVisibleRangeChanged) return;
+    if (dataStart === lastStart && dataEnd === lastEnd && list === lastItems && trig === lastTrigger) return;
+    lastStart = dataStart;
+    lastEnd = dataEnd;
+    lastItems = list;
+    lastTrigger = trig;
+    untrack(() => onVisibleRangeChanged?.(dataStart, dataEnd));
   });
 
   // Is the footer within the visible range?
@@ -113,6 +131,13 @@
         }
       });
       observer.observe(container);
+      if (initialScrollTop > 0) {
+        tick().then(() => {
+          if (!container) return;
+          container.scrollTop = initialScrollTop;
+          scrollTop = container.scrollTop;
+        });
+      }
     }
   });
 
@@ -125,10 +150,11 @@
 
   function handleScroll(e: Event) {
     if (rafId) return;
+    const target = e.currentTarget as HTMLElement;
     rafId = requestAnimationFrame(() => {
       rafId = 0;
-      const target = e.target as HTMLElement;
       scrollTop = target.scrollTop;
+      onScrollPositionChange?.(scrollTop);
 
       if (onScrollNearEnd) {
         const distFromBottom = Math.ceil(target.scrollHeight - target.scrollTop - target.clientHeight);
@@ -144,10 +170,13 @@
   <div class="virtual-list-spacer" style="height:{spacerHeight}px">
     <div class="virtual-list-visible" style="transform:translateY({offsetY}px);gap:{gap}px">
       {#each visibleItems as { item, index } (item?.gid ?? index)}
-        {@render children(item, index)}
+        <!-- Fixed-height row: guarantees the real stride matches the virtual math. -->
+        <div class="virtual-list-row" style="height:{rowHeight}px">
+          {@render children(item, index)}
+        </div>
       {/each}
     </div>
-    {#if footerVisible}
+    {#if footerVisible && footer}
       <div class="virtual-list-footer" style="transform:translateY({footerY}px);height:{FOOTER_HEIGHT}px">
         {@render footer()}
       </div>
@@ -162,6 +191,7 @@
     overflow-y: auto;
     overflow-x: hidden;
     contain: strict;
+    overscroll-behavior: contain;
   }
 
   .virtual-list-spacer {
@@ -177,6 +207,14 @@
     right: 0;
     padding: 0 2rem;
     will-change: transform;
+  }
+
+  .virtual-list-row {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
   }
 
   .virtual-list-footer {

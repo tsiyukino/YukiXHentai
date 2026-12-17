@@ -28,6 +28,7 @@
     "use_credentials": "改用浏览器登录"
   },
   "gallery": {
+    "refresh": "刷新",
     "count": "{count} 个画廊",
     "filtered": "已筛选",
     "no_match": "没有匹配筛选条件的画廊。",

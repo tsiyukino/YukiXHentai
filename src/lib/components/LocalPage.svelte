@@ -361,7 +361,7 @@
     {:else}
       <div class="gallery-list">
         {#each filtered() as gallery (gallery.gid)}
-          <GalleryListItem {gallery} onOpen={openDetail} />
+          <GalleryListItem {gallery} onOpen={openDetail} deferOffscreen={true} />
         {/each}
       </div>
     {/if}

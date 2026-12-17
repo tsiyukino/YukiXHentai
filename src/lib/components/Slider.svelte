@@ -17,7 +17,7 @@
   }
 
   // Compute fill percentage for the track
-  let fillPct = $derived(((value - min) / (max - min)) * 100);
+  let fillPct = $derived(max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 100);
 </script>
 
 <div class="slider-wrap" class:disabled>

@@ -180,6 +180,56 @@ export async function onThumbnailReady(
   return listen<ThumbnailReadyEvent>("thumbnail-ready", (e) => callback(e.payload));
 }
 
+/**
+ * Like onThumbnailReady, but coalesces all events that arrive within one
+ * animation frame into a single callback (gid -> local path).
+ *
+ * A page of 25 galleries produces 25 events in quick succession; handling each
+ * one by copying the whole gallery array re-renders the grid 25 times. Batching
+ * turns that into one update per frame.
+ */
+export async function onThumbnailsReadyBatched(
+  callback: (paths: Map<number, string>) => void
+): Promise<UnlistenFn> {
+  let pending = new Map<number, string>();
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    if (pending.size === 0) return;
+    const batch = pending;
+    pending = new Map();
+    callback(batch);
+  };
+  const unlisten = await onThumbnailReady((event) => {
+    pending.set(event.gid, event.path);
+    if (!frame) frame = requestAnimationFrame(flush);
+  });
+  return () => {
+    unlisten();
+    if (frame) cancelAnimationFrame(frame);
+    pending.clear();
+  };
+}
+
+/**
+ * Return a copy of `list` with thumb_path filled in from `paths`, or the
+ * original array (same reference) when nothing in it changed.
+ */
+export function applyThumbPaths<T extends { gid: number; thumb_path: string | null }>(
+  list: T[],
+  paths: Map<number, string>
+): T[] {
+  let out: T[] | null = null;
+  for (let i = 0; i < list.length; i++) {
+    const path = paths.get(list[i].gid);
+    if (path !== undefined && list[i].thumb_path !== path) {
+      if (!out) out = list.slice();
+      out[i] = { ...list[i], thumb_path: path };
+    }
+  }
+  return out ?? list;
+}
+
 export async function searchGalleries(
   filter: FilterParams,
   sort: SortParams,

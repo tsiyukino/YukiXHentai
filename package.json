@@ -13,16 +13,9 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@rollup/rollup-win32-x64-msvc": "^4.59.0",
     "@tauri-apps/api": "^2",
-    "@tauri-apps/cli-win32-x64-msvc": "^2.10.1",
     "@tauri-apps/plugin-dialog": "^2.6.0",
-    "@tauri-apps/plugin-opener": "^2",
-    "chart.js": "^4.5.1",
-    "date-fns": "^4.1.0",
-    "lucide-svelte": "^0.577.0",
-    "svelte-spa-router": "^5.0.0",
-    "svelte-virtual-list": "^3.0.1"
+    "@tauri-apps/plugin-opener": "^2"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.6",

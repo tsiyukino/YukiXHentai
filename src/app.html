@@ -5,6 +5,17 @@
     <link rel="icon" href="%sveltekit.assets%/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>YukiXHentai</title>
+    <script>
+      // Apply the last-used theme before first paint (avoids a light→dark flash
+      // while the saved theme is fetched over IPC).
+      try {
+        var t = localStorage.getItem("yx-theme");
+        if (t === "dark" || t === "light") {
+          document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.style.backgroundColor = t === "dark" ? "#0f0f0f" : "#f8f8fa";
+        }
+      } catch (e) {}
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

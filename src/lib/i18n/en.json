@@ -28,6 +28,7 @@
     "use_credentials": "Sign in via browser instead"
   },
   "gallery": {
+    "refresh": "Refresh",
     "count": "{count} galleries",
     "filtered": "Filtered",
     "no_match": "No galleries match your filters.",

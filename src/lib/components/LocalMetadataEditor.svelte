@@ -176,7 +176,7 @@
         filters: [{ name: "Image", extensions: ["jpg", "jpeg", "png", "webp"] }],
       });
       if (!rawPaths || (rawPaths as string[]).length === 0) return;
-      const insertAfter = pages.length > 0 ? pages[pages.length - 1].pageIndex : -1;
+      const insertAfter = pages.length > 0 ? pages[pages.length - 1].page_index : -1;
       const newPages = await insertLocalPages(gallery.gid, rawPaths as string[], insertAfter);
       pages = [...pages, ...newPages];
     } catch (err) {

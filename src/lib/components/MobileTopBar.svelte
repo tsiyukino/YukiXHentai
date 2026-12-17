@@ -1,12 +1,12 @@
 <script lang="ts">
   import { t } from "$lib/i18n";
-  import { currentPage } from "$lib/stores/navigation";
+  import { currentPage, navigateTo } from "$lib/stores/navigation";
   import { theme } from "$lib/stores/ui";
   import type { Theme } from "$lib/stores/ui";
   import { setTheme } from "$lib/api/reader";
 
   function goSettings() {
-    $currentPage = "settings";
+    navigateTo("settings");
   }
 
   function toggleTheme() {

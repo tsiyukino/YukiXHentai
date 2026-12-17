@@ -38,7 +38,6 @@
   .window-controls {
     display: flex;
     align-items: center;
-    -webkit-app-region: no-drag;
   }
 
   .control-btn {

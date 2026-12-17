@@ -13,6 +13,7 @@
     onOpen,
     overrideImgSrc,
     noTagNav = false,
+    deferOffscreen = false,
   }: {
     gallery: Gallery;
     progress?: ReadProgress | null;
@@ -21,6 +22,9 @@
     overrideImgSrc?: string;
     /** Disable tag-click navigation (e.g. local library context). */
     noTagNav?: boolean;
+    /** Skip rendering work while off-screen (content-visibility). Only for
+     *  NON-virtualized grids; inside VirtualGrid it causes rows to jump. */
+    deferOffscreen?: boolean;
   } = $props();
 
   function handleTagClick(e: MouseEvent, tag: Tag) {
@@ -71,6 +75,13 @@
     imgLoaded = true;
   }
 
+  // When a card is re-created while scrolling, the image is usually already in the
+  // webview's memory cache and complete before onload is attached. Mark it loaded
+  // immediately so it doesn't flash the skeleton and fade in again.
+  function markIfComplete(node: HTMLImageElement) {
+    if (node.complete && node.naturalWidth > 0) imgLoaded = true;
+  }
+
   function handleImgError() {
     if (imgRetries < MAX_RETRIES && imgSrc) {
       imgRetries++;
@@ -84,6 +95,7 @@
 
 <div
   class="gallery-card"
+  class:defer-offscreen={deferOffscreen}
   onclick={handleClick}
   role="button"
   tabindex="0"
@@ -92,7 +104,7 @@
   <div class="thumb-container">
     <div class="thumb-skeleton" class:hidden={imgLoaded}></div>
     {#if displaySrc}
-      <img src={displaySrc} alt={gallery.title} loading="lazy" class:loaded={imgLoaded} onload={handleImgLoad} onerror={handleImgError} />
+      <img src={displaySrc} alt={gallery.title} decoding="async" draggable="false" class:loaded={imgLoaded} use:markIfComplete onload={handleImgLoad} onerror={handleImgError} />
     {/if}
     <div class="thumb-overlay">
       <span class="category-pill" style="--cat-color:{catColor}">{gallery.category}</span>
@@ -134,16 +146,28 @@
     display: flex;
     flex-direction: column;
     contain: layout style paint;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 300px;
     border: 1px solid var(--card-border);
+    height: 100%;
+    -webkit-user-select: none;
+    user-select: none;
     box-shadow: var(--shadow-sm);
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
 
-  .gallery-card:hover {
+  .gallery-card.defer-offscreen {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 360px;
+  }
+
+  @media (hover: hover) {
+    .gallery-card:hover {
+      border-color: var(--card-border-hover);
+      box-shadow: var(--shadow-md);
+    }
+  }
+
+  .gallery-card:active {
     border-color: var(--card-border-hover);
-    box-shadow: var(--shadow-md);
   }
 
   .thumb-container {
@@ -317,9 +341,11 @@
     transition: background 0.15s, color 0.15s;
   }
 
-  .tag-pill:hover {
-    background: var(--accent-subtle);
-    color: var(--accent);
+  @media (hover: hover) {
+    .tag-pill:hover {
+      background: var(--accent-subtle);
+      color: var(--accent);
+    }
   }
 
   .tag-more {

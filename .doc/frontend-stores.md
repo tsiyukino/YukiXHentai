@@ -108,6 +108,11 @@
 - **Shape:** `Writable<boolean>`
 - **Used by:** `Sidebar.svelte`
 
+### navigateTo(page)
+- **Shape:** `(page: NavPage) => void`
+- **Used by:** `Sidebar.svelte`, `BottomTabBar.svelte`, `MobileTopBar.svelte`
+- **Notes:** Use for nav controls instead of writing `currentPage` directly. Closes the online detail panel first (a full-page detail hides page content, so a plain store write looked like a dead click).
+
 ## Page thumbnail service (stores/pageThumbs.ts)
 
 ### enqueuePageThumb / resetPageThumbs / setThumbReadyCallback
@@ -186,7 +191,7 @@
 - **Type:** `"light" | "dark"`
 - **Default:** `"light"`
 - **Used by:** `+page.svelte`, `Sidebar.svelte`, `SettingsPage.svelte`
-- **Notes:** Color theme. Loaded from config on mount. Synced to `data-theme` attribute on `<html>` via `$effect`. Persisted via `set_theme` IPC.
+- **Notes:** Color theme. Loaded from config on mount. Synced to `data-theme` attribute on `<html>` via `$effect`. Persisted via `set_theme` IPC. Also mirrored to `localStorage["yx-theme"]`: the store initialises from it and `app.html` applies it before first paint (no light→dark flash). Config value still wins once loaded.
 
 ## Search stores (stores/search.ts)
 
