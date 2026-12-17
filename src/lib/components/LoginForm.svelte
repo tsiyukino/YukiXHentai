@@ -223,11 +223,6 @@
     margin-top: 0.25rem;
   }
 
-  .btn-login:hover:not(:disabled) {
-    background: var(--accent-hover);
-    box-shadow: var(--shadow-sm);
-  }
-
   .btn-login:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -244,10 +239,6 @@
     text-decoration: underline;
     text-underline-offset: 2px;
     transition: color 0.15s;
-  }
-
-  .switch-btn:hover:not(:disabled) {
-    color: var(--text-secondary);
   }
 
   .switch-btn:disabled {
@@ -271,5 +262,17 @@
   .message.success {
     background: var(--success-bg);
     color: var(--green);
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .btn-login:hover:not(:disabled) {
+      background: var(--accent-hover);
+      box-shadow: var(--shadow-sm);
+    }
+    .switch-btn:hover:not(:disabled) {
+      color: var(--text-secondary);
+    }
   }
 </style>

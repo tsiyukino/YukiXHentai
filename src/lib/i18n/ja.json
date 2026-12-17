@@ -10,7 +10,8 @@
     "watched": "ウォッチ",
     "history": "履歴",
     "downloads": "ローカル",
-    "settings": "設定"
+    "settings": "設定",
+    "library": "ライブラリ"
   },
   "auth": {
     "title": "ExHentai ログイン",
@@ -28,6 +29,7 @@
     "use_credentials": "ブラウザでサインインに切り替える"
   },
   "gallery": {
+    "refresh": "更新",
     "count": "{count} 件のギャラリー",
     "filtered": "フィルター中",
     "no_match": "フィルター条件に一致するギャラリーがありません。",
@@ -90,7 +92,15 @@
     "previews": "プレビュー",
     "download_queued": "ダウンロードキューに追加しました",
     "download_already_local": "すでにローカルライブラリにあります",
-    "download_local": "ライブラリ済み"
+    "download_local": "ライブラリ済み",
+    "pages_failed": "ページ一覧を読み込めませんでした。",
+    "open_page": "{page} ページを開く",
+    "deleted_local": "ライブラリから削除しました",
+    "n_pages": "{count} ページ",
+    "read_progress": "{total} ページ中 {page} ページまで読みました",
+    "continue_page": "続きから · {page}p",
+    "favorited": "お気に入り済み",
+    "search_tag": "このタグで検索"
   },
   "reader": {
     "page_of": "{current} / {total}",
@@ -100,7 +110,19 @@
     "failed_page": "ページ {page} の読み込みに失敗",
     "retry": "リトライ",
     "prev": "前へ",
-    "next": "次へ"
+    "next": "次へ",
+    "rate_limited": "画像サーバーが混雑しています。少し待ってから次のページを読み込みます…",
+    "last_page": "最後のページです",
+    "ltr": "左 → 右",
+    "rtl": "右 → 左",
+    "direction_hint": "読む方向",
+    "fit_screen": "画面に合わせる",
+    "fit_width": "幅に合わせる",
+    "fit_hint": "ページの表示",
+    "mode_hint": "ページ / スクロール切り替え",
+    "fullscreen": "全画面",
+    "page_alt": "{page} ページ",
+    "page_previews": "ページ一覧"
   },
   "settings": {
     "title": "設定",
@@ -152,7 +174,39 @@
     "clear_cache_hint": "キャッシュされたサムネイルと画像をすべて削除します。必要に応じて再ダウンロードされます。",
     "clear_cache_confirm": "よろしいですか？キャッシュされた画像がすべて削除されます。",
     "clearing_cache": "クリア中...",
-    "cache_cleared": "キャッシュをクリアしました — {size} を解放"
+    "cache_cleared": "キャッシュをクリアしました — {size} を解放",
+    "restart_to_apply": "フォルダを保存しました。アプリを再起動すると反映されます。",
+    "restart_now": "今すぐ再起動",
+    "account_desc": "ExHentai のサインイン。",
+    "signed_in": "サインイン済み",
+    "not_signed_in": "未サインイン",
+    "signed_in_hint": "セッション Cookie はこのデバイスにのみ保存されます。",
+    "sign_in_again": "再サインイン",
+    "theme_desc": "アプリの外観。",
+    "layout_pinned": "レイアウトはプリセットに固定されています。",
+    "preference_desc": "言語と全般の動作。",
+    "storage_desc": "キャッシュフォルダと上限。上限は次回起動時に適用されます。",
+    "read_cache_max": "ページキャッシュの上限",
+    "read_cache_hint": "再読をすぐ表示できるよう、原寸ページをディスクに保存します。",
+    "read_cache_usage": "{max} 中 {used} 使用 · {files} ファイル",
+    "thumb_cache_max": "サムネイルキャッシュの上限",
+    "thumb_cache_hint": "表紙とページプレビュー。上限を超えると起動時に古いものから削除します。",
+    "gallery_retention": "未読ギャラリーを忘れるまで",
+    "gallery_retention_hint": "一覧で見ただけのギャラリーをローカル DB から削除します。読んだものやお気に入りは残ります。",
+    "history_retention": "閲覧履歴の保存期間",
+    "history_retention_hint": "古い閲覧履歴はアプリ終了時に削除されます。検索履歴は自動削除されません。",
+    "keep_forever": "無期限",
+    "n_days": "{n} 日",
+    "one_year": "1 年",
+    "danger_zone": "危険な操作",
+    "clear_read_cache": "ページキャッシュを削除",
+    "clear_read_cache_hint": "再読用に保存した原寸ページを削除します。",
+    "clear_read_cache_confirm": "キャッシュした原寸ページをすべて削除しますか？読むときに再ダウンロードされます。",
+    "read_cache_cleared": "ページキャッシュを削除しました（{size} 解放）",
+    "soon": "近日",
+    "network_desc": "プロキシ対応は準備中です。",
+    "downloads_desc": "ダウンロードしたギャラリーの保存先。",
+    "library_folder_hint": "ダウンロードしたギャラリーはここに保存されます。変更後は再起動が必要です。"
   },
   "downloads_page": {
     "title": "ダウンロード",
@@ -163,7 +217,12 @@
   "history_page": {
     "title": "履歴",
     "empty": "閲覧履歴はまだありません。",
-    "pages_read": "{count} ページ閲覧"
+    "pages_read": "{count} ページ閲覧",
+    "today": "今日",
+    "yesterday": "昨日",
+    "unknown_gallery": "ギャラリー #{gid}",
+    "finished": "読了",
+    "load_more": "さらに読み込む"
   },
   "favorites_page": {
     "title": "お気に入り",
@@ -275,5 +334,8 @@
     "resume": "再開",
     "cancel": "キャンセル",
     "cancel_confirm": "すべてのダウンロードをキャンセルしますか？"
+  },
+  "placeholder": {
+    "search_instead": "代わりにギャラリーを検索"
   }
 }

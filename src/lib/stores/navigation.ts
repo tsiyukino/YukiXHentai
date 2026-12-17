@@ -1,4 +1,5 @@
-import { writable } from "svelte/store";
+import { writable, get } from "svelte/store";
+import { detailGallery } from "./detail";
 
 export type NavPage =
   | "home"
@@ -12,3 +13,15 @@ export type NavPage =
 
 export const currentPage = writable<NavPage>("home");
 export const sidebarCollapsed = writable<boolean>(false);
+
+/**
+ * Navigate from a nav control (sidebar, bottom tab bar, top bar).
+ *
+ * Also closes the online gallery detail. When the detail is expanded to full
+ * page it hides the page content, so without this a nav click changed the page
+ * underneath but the user kept seeing the detail — the click looked dead.
+ */
+export function navigateTo(page: NavPage) {
+  if (get(detailGallery) !== null) detailGallery.set(null);
+  currentPage.set(page);
+}

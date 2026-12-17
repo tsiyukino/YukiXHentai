@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "$lib/i18n";
-  import { currentPage } from "$lib/stores/navigation";
+  import { currentPage, navigateTo } from "$lib/stores/navigation";
   import type { NavPage } from "$lib/stores/navigation";
   import { sidebarDrawerOpen } from "$lib/stores/ui";
 
@@ -13,7 +13,7 @@
   ];
 
   function navigate(page: NavPage) {
-    $currentPage = page;
+    navigateTo(page);
   }
 
   function openDrawer() {

@@ -1,0 +1,141 @@
+name: Release
+
+# Builds the desktop apps (Windows, macOS, Linux) and the unsigned iOS IPA,
+# and attaches them all to a draft GitHub release.
+#
+# Start it by pushing a version tag (git tag v0.1.0 && git push origin v0.1.0)
+# or from the Actions tab (Run workflow). Review the draft release, then publish it.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            platform: windows-latest
+            args: ''
+          - name: macOS
+            platform: macos-latest
+            args: '--target universal-apple-darwin'
+          - name: Linux
+            platform: ubuntu-22.04
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci || npm install --force
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: 'YukiXHentai v__VERSION__'
+          releaseBody: 'Desktop installers and the unsigned iOS IPA (sideload with AltStore, see .doc/ios-build.md).'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  ios:
+    name: iOS (unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust stable + iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Install frontend dependencies
+        run: npm install --force
+
+      - name: Install CocoaPods dependencies
+        working-directory: src-tauri/gen/apple
+        run: pod install
+
+      # Same approach as codemagic.yaml: the export step always fails without a
+      # signing team, but the .xcarchive is already built by then. AltStore
+      # signs the IPA at install time. See .doc/ios-build.md.
+      - name: Build and package IPA
+        run: |
+          cargo tauri ios build --export-method debugging 2>&1 | tee /tmp/tauri-build.log || true
+          ARCHIVE_PATH=$(find src-tauri/gen/apple/build -name "*.xcarchive" 2>/dev/null | head -1)
+          echo "Archive: $ARCHIVE_PATH"
+          if [ -z "$ARCHIVE_PATH" ]; then
+            echo "ERROR: no .xcarchive found"
+            ls src-tauri/gen/apple/build/ || true
+            exit 1
+          fi
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p /tmp/ipa
+          cp -r "$ARCHIVE_PATH/Products/Applications" /tmp/ipa/Payload
+          (cd /tmp/ipa && zip -qr "YukiXHentai_${VERSION}_iOS.ipa" Payload)
+          ls -la /tmp/ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: /tmp/ipa/*.ipa
+
+      - name: Attach IPA to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          [ -z "$TAG" ] && TAG="v${VERSION}"
+          # The desktop jobs may not have created the draft yet.
+          for i in $(seq 1 30); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && gh release create "$TAG" --draft --title "YukiXHentai $TAG" --notes "Desktop installers and the unsigned iOS IPA." && break
+            sleep 60
+          done
+          gh release upload "$TAG" /tmp/ipa/*.ipa --clobber

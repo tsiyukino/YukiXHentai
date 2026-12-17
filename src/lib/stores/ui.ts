@@ -61,7 +61,18 @@ export const detailPreviewSize = writable<number>(120);
 
 /** Color theme: "light" or "dark". Default: "light". Persisted via IPC. */
 export type Theme = "light" | "dark";
-export const theme = writable<Theme>("light");
+
+/** Last theme the app used on this device (mirrored to localStorage by +page.svelte).
+ *  Starting from it avoids rendering light first and then flipping to the saved
+ *  theme once the IPC call returns. The config value from Rust still wins. */
+function initialTheme(): Theme {
+  try {
+    const t = typeof localStorage !== "undefined" ? localStorage.getItem("yx-theme") : null;
+    if (t === "dark" || t === "light") return t;
+  } catch { /* storage unavailable */ }
+  return "light";
+}
+export const theme = writable<Theme>(initialTheme());
 
 /** Incremented when the local library needs a full refresh (after delete or download complete). */
 export const libraryRefreshTick = writable<number>(0);

@@ -38,7 +38,7 @@
 
 ## download_thumbnails_for_gids
 - **Signature:** `invoke("download_thumbnails_for_gids", { gids: number[] }) -> number`
-- **Used by:** `GalleryGrid.svelte` (viewport-driven thumbnail loading), `FavoritesPage.svelte` (IntersectionObserver-driven thumbnail loading)
+- **Used by:** `utils/thumbRequests.ts` (`createThumbRequester`), used by `GalleryGrid.svelte`, `SearchPage.svelte`, `FavoritesPage.svelte`, `HistoryPage.svelte`
 - **Events emitted:** `thumbnail-ready` (per thumbnail, as each download completes)
 - **Notes:** Downloads thumbnails for the specified gallery gids. Looks up galleries from DB to get thumb_urls. Spawns concurrent download in background (IPC returns immediately). Skips already-cached thumbnails (verified on disk with nonzero size). Up to 6 concurrent downloads (semaphore — matches JHentai/EhViewer safe limit for ehgt.org), 10s per-request timeout. Shared pause flag suspends new launches on rate-limit (10s) or 3 consecutive failures (30s). Frontend calls this with only the gids visible in the virtual scroll viewport, debounced at 150ms.
 
@@ -52,7 +52,7 @@
 
 ## get_galleries_by_gids
 - **Signature:** `invoke("get_galleries_by_gids", { gids: number[] }) -> Gallery[]`
-- **Used by:** `GalleryGrid.svelte` (session-scoped DB reload after sync)
+- **Used by:** `GalleryGrid.svelte` (session-scoped DB reload after sync), `HistoryPage.svelte` (titles and covers for history rows)
 - **Notes:** Returns galleries for the given gids, preserving input order. Includes tags. Used to reload authoritative DB data (thumb_paths, enriched metadata) scoped to only the gids seen in the current browsing session — prevents stale galleries from prior sessions leaking into the master list.
 
 ## search_galleries
@@ -68,12 +68,12 @@
 
 ## get_page_thumbnail
 - **Signature:** `invoke("get_page_thumbnail", { gid: number, pageIndex: number, thumbUrl: string }) -> string`
-- **Used by:** `GalleryDetail.svelte` (page preview grid, via IntersectionObserver lazy loading)
+- **Used by:** `stores/gallerySession.svelte.ts` (`requestThumb`, for the detail page grid and the reader strip)
 - **Notes:** Downloads page thumbnail via Rust HTTP client (with cookies). Caches in `page-thumbs/{gid}/{page}.jpg`. Returns local path. 10s timeout. Checks `PageThumbCancellation` — returns "Cancelled" error if gallery changed. `thumbUrl` is either a plain URL (gdtl) or `sprite:{url}:{offsetX}:{offsetY}:{width}:{height}` (gdtm) — sprites are downloaded and cropped via the `image` crate.
 
 ## set_active_detail_gallery
 - **Signature:** `invoke("set_active_detail_gallery", { gid: number | null }) -> void`
-- **Used by:** `GalleryDetail.svelte` (open/close), `GalleryReader.svelte` (gallery open/close)
+- **Used by:** `stores/gallerySession.svelte.ts` (`start`/`resume` set the gid, `pause` clears it)
 - **Notes:** Sets active gallery for `PageThumbCancellation`. Both `get_page_thumbnail` and `get_gallery_pages_batch` check this — they return "Cancelled" if gid doesn't match. Detail calls with `gid` on open, null on full close. Reader calls with `gid` on gallery open (overrides the null set by detail's g=null branch), and relies on the detail to restore on reader close back to detail.
 
 ## get_gallery_pages
@@ -84,23 +84,33 @@
 
 ## get_gallery_pages_batch
 - **Signature:** `invoke("get_gallery_pages_batch", { gid: number, token: string, detailPage: number, pagesPerBatch?: number }) -> GalleryPagesBatchResult`
-- **Used by:** `GalleryDetail.svelte` (lazy scroll-driven batch loading), `GalleryReader.svelte` (strip batch loading)
+- **Used by:** `stores/gallerySession.svelte.ts` (`ensureBatch`, shared by the detail page and the reader)
 - **Notes:** Fetches a single ExHentai detail page (p=N). Returns the entries on that page (20 or 40 depending on site settings), plus `total_pages`, `has_next_page`, `showkey` (on first page), and `detail_page`. `pagesPerBatch` is the count ExHentai returns per detail page — omit for p=0, pass `result.pages.length` from p=0 for all subsequent pages. This ensures correct page index assignment when the user has 40 thumbnails/page configured. Checks `PageThumbCancellation` — returns "Cancelled" error if gallery changed. Caches fetched pages to DB incrementally via upsert. **DB cache path:** When pages are cached in DB, `total_pages` is read from `galleries.file_count` (not from `all_pages.len()`) to return the correct gallery total even when only a partial batch is cached.
 
 ## get_gallery_image
 - **Signature:** `invoke("get_gallery_image", { gid: number, pageIndex: number, pageUrl: string, imgkey?: string, showkey?: string }) -> string`
-- **Used by:** `api/reader.ts`, `GalleryReader.svelte`
+- **Used by:** `api/reader.ts`, `stores/gallerySession.svelte.ts` (`loadImage`)
 - **Events emitted:** `image-download-progress` (per image, status updates during download)
 - **Notes:** Returns local file path to full-size image. Checks cache first; if uncached, submits to `ImageDownloadQueue` and awaits result. When `imgkey` + `showkey` provided, queue uses showpage API fast path (single POST instead of HTML page fetch). Falls back to HTML scraping on API failure. Emits progress events for UI feedback. Checks `DownloadCancellation` flag — returns error if gallery downloads have been cancelled.
 
+## set_reader_focus
+- **Signature:** `invoke("set_reader_focus", { gid: number | null, pageIndex: number }) -> void`
+- **Used by:** `api/reader.ts` (`setReaderFocus`), `stores/gallerySession.svelte.ts` (`focus`, `endReading`)
+- **Notes:** Tells `ImageDownloadQueue` which page is on screen. The queue downloads the waiting page nearest to it next (forward pages first) and drops queued pages of that gallery more than `FOCUS_KEEP_DISTANCE` (12) pages away; their callers get `"Download cancelled"`. `gid: null` clears the focus.
+
+## relaunch_app
+- **Signature:** `invoke("relaunch_app") -> never`
+- **Used by:** `SettingsPage.svelte` (after changing cache or library folder)
+- **Notes:** Restarts the app via `AppHandle::restart`. Cache and library folders are read at startup.
+
 ## cancel_image_downloads
 - **Signature:** `invoke("cancel_image_downloads", { gid: number | null }) -> void`
-- **Used by:** `GalleryReader.svelte` (onDestroy, handleClose, gallery change)
+- **Used by:** `stores/gallerySession.svelte.ts` (`endReading`, called when the reader closes)
 - **Notes:** Cancels all in-progress and queued image downloads for a gallery. Pass null to cancel all galleries. Sets the cancellation flag which is checked by the download queue before each download starts.
 
 ## register_download_session
 - **Signature:** `invoke("register_download_session", { gid: number }) -> void`
-- **Used by:** `GalleryReader.svelte` (on gallery change)
+- **Used by:** `stores/gallerySession.svelte.ts` (`beginReading`, called when the reader opens)
 - **Notes:** Registers a new download session for a gallery. Cancels any previous session for the same gallery, preventing stale downloads from interfering.
 
 ## update_read_progress
@@ -113,6 +123,7 @@
 
 ## get_read_progress_batch
 - **Signature:** `invoke("get_read_progress_batch", { gids: number[], isLocal: boolean }) -> ReadProgress[]`
+- **Used by:** `GalleryGrid.svelte`, `SearchPage.svelte`, `HistoryPage.svelte`
 - **Notes:** Batch load for grid display. `isLocal=true` routes to `library.db`.
 
 ## start_reading_session
@@ -166,7 +177,7 @@
 ## set_cache_dir
 - **Signature:** `invoke("set_cache_dir", { path: string }) -> void`
 - **Used by:** `SettingsPage.svelte`
-- **Notes:** Sets a custom cache directory. Pass empty string to reset to platform default. Does NOT move existing cache files — starts fresh in new location. Validates path exists or creates it. Persists to `[storage].cache_dir` in config.toml. Requires restart to take effect.
+- **Notes:** Sets a custom cache directory. Pass empty string to reset to platform default. Does NOT move existing cache files — starts fresh in new location. Validates path exists or creates it. Persists to `[storage].cache_dir` in config.toml. Read at startup: call `relaunch_app` to apply. The app caches inside `{path}/YukiXHentai Cache/`.
 
 ## clear_image_cache
 - **Signature:** `invoke("clear_image_cache") -> number`
@@ -237,11 +248,27 @@
 
 ## set_history_retention_days
 - **Signature:** `invoke("set_history_retention_days", { days: number }) -> void`
-- **Used by:** `SettingsPage.svelte` (Preference section)
+- **Used by:** `SettingsPage.svelte` (Storage section)
 - **Notes:** Sets `[history].retention_days` (clamped 0–365). Persists to config.toml. Takes effect on next app exit.
+
+## get_storage_limits
+- **Signature:** `invoke("get_storage_limits") -> { thumb_cache_max_mb: number, gallery_retention_days: number }`
+- **Used by:** `SettingsPage.svelte` (Storage section)
+- **Notes:** Reads `[storage].thumb_cache_max_mb` and `[storage].gallery_retention_days`.
+
+## set_thumb_cache_max_mb
+- **Signature:** `invoke("set_thumb_cache_max_mb", { maxMb: number }) -> void`
+- **Used by:** `SettingsPage.svelte` (Storage section)
+- **Notes:** Clamped 128–8192. Persists to config.toml. Applied by the startup maintenance trim.
+
+## set_gallery_retention_days
+- **Signature:** `invoke("set_gallery_retention_days", { days: number }) -> void`
+- **Used by:** `SettingsPage.svelte` (Storage section)
+- **Notes:** Clamped 1–365. Persists to config.toml. Applied by the startup maintenance prune.
 
 ## get_local_galleries
 - **Signature:** `invoke("get_local_galleries", { offset: number, limit: number }) -> GalleryPage`
+- **Used by:** `api/library.ts` (`getLocalGalleries`), `LocalPage.svelte` — reads `galleries` and `total_count` (snake_case; an earlier `totalCount` read made the count show "undefined" and stopped paging)
 - **Notes:** Returns galleries where `is_local=1`, ordered by posted DESC. Tags include both `gallery_tags` and `local_tags`.
 
 ## get_local_gallery_pages

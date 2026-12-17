@@ -49,38 +49,48 @@ impl RateLimiter {
 
     /// Wait until the rate limit allows the next request.
     /// Enforces the minimum inter-request delay AND any circuit-breaker block.
+    ///
+    /// Each caller *reserves* its slot under the lock (the next free instant is
+    /// written to `last_request` before sleeping), so concurrent callers are
+    /// spaced `min_delay` apart. Previously every waiter read the same
+    /// `last_request`, slept the same amount and then fired together, so the
+    /// "1 request per second" limit was not enforced under concurrency (reader
+    /// downloads + listing + detail fetches all share this limiter).
     pub async fn wait(&self) {
-        // Read block deadline and last-request time under the lock, then sleep outside it.
-        let (block_remaining, min_delay_remaining) = {
-            let state = self.state.lock().await;
-            let block_remaining = state.blocked_until
-                .and_then(|u| u.checked_duration_since(Instant::now()));
-            let min_delay_remaining = state.last_request
-                .and_then(|prev| self.min_delay.checked_sub(prev.elapsed()));
-            (block_remaining, min_delay_remaining)
+        let (slot, blocked) = {
+            let mut state = self.state.lock().await;
+            let now = Instant::now();
+            let mut slot = now;
+            let mut blocked = false;
+            if let Some(u) = state.blocked_until {
+                if u > now {
+                    slot = u;
+                    blocked = true;
+                } else {
+                    state.blocked_until = None;
+                    tracing::info!("RateLimiter circuit breaker cleared");
+                }
+            }
+            if let Some(prev) = state.last_request {
+                let next = prev + self.min_delay;
+                if next > slot {
+                    slot = next;
+                }
+            }
+            state.last_request = Some(slot);
+            (slot, blocked)
         };
 
-        // Sleep for circuit-breaker block first (may be longer than min_delay).
-        if let Some(remaining) = block_remaining {
+        let remaining = slot.saturating_duration_since(Instant::now());
+        if blocked {
             tracing::warn!(
                 secs = remaining.as_secs(),
                 "RateLimiter circuit breaker active — blocking request"
             );
-            tokio::time::sleep(remaining).await;
-        } else if let Some(remaining) = min_delay_remaining {
+        }
+        if !remaining.is_zero() {
             tokio::time::sleep(remaining).await;
         }
-
-        // Record this request time.
-        let mut state = self.state.lock().await;
-        // Clear block if it has expired.
-        if let Some(u) = state.blocked_until {
-            if Instant::now() >= u {
-                state.blocked_until = None;
-                tracing::info!("RateLimiter circuit breaker cleared");
-            }
-        }
-        state.last_request = Some(Instant::now());
     }
 
     /// Report that the last request succeeded. Resets the failure counter.
@@ -109,6 +119,22 @@ impl RateLimiter {
                 "RateLimiter circuit breaker tripped — blocking all ExHentai requests"
             );
         }
+    }
+}
+
+/// Limiter for full-size image bytes fetched from image hosts (H@H nodes and
+/// the image CDN), used by the reader queue. These are different servers from
+/// exhentai.org, whose page fetches stay on the main 1 s `RateLimiter`; sharing
+/// that limiter capped reading at about one page per second. Requests are still
+/// spaced and the circuit breaker still trips on repeated failures or 509s.
+pub struct ImageHostLimiter(pub RateLimiter);
+
+/// Minimum spacing between image-host downloads started by the reader.
+pub const IMAGE_HOST_MIN_DELAY_MS: u64 = 350;
+
+impl ImageHostLimiter {
+    pub fn new() -> Self {
+        Self(RateLimiter::new(IMAGE_HOST_MIN_DELAY_MS))
     }
 }
 
@@ -165,7 +191,70 @@ impl GdataRateLimiter {
     }
 }
 
+/// Connection timeout for every request. Without timeouts a stalled TCP/TLS
+/// handshake or a server that stops sending blocks the caller forever.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Max time between two reads of a response body (not a total-request cap, so
+/// large images on slow H@H nodes still finish as long as bytes keep flowing).
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Process-wide ExHentai HTTP client, shared by every command and both download
+/// queues.
+///
+/// `reqwest::Client` owns a connection pool. Building a fresh client per command
+/// (as before) threw the pool away each time, so every request paid a new
+/// TCP + TLS handshake to exhentai.org. It also meant the download queues kept
+/// whatever client existed at startup: after a first-time login they still had
+/// a cookie-less client until the app was restarted. Cloning a `Client` is cheap
+/// (it is an `Arc` internally).
+pub struct SharedClient {
+    inner: std::sync::RwLock<Option<Client>>,
+}
+
+impl SharedClient {
+    pub fn new(initial: Option<Client>) -> Self {
+        Self { inner: std::sync::RwLock::new(initial) }
+    }
+
+    /// Replace the client (login) or clear it (logout).
+    pub fn set(&self, client: Option<Client>) {
+        if let Ok(mut guard) = self.inner.write() {
+            *guard = client;
+        }
+    }
+
+    /// The authenticated client, if logged in.
+    pub fn get(&self) -> Option<Client> {
+        self.inner.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The authenticated client, or build (and cache) one from `cookies`.
+    pub fn get_or_build(&self, cookies: &ExhCookies) -> Result<Client, String> {
+        if let Some(c) = self.get() {
+            return Ok(c);
+        }
+        let client = build_client(cookies)?;
+        self.set(Some(client.clone()));
+        Ok(client)
+    }
+
+    /// The authenticated client, or a cookie-less one (CDN thumbnails work without cookies).
+    pub fn get_or_anonymous(&self) -> Client {
+        self.get().unwrap_or_else(anonymous_client)
+    }
+}
+
+/// A cookie-less client with the same timeouts as the authenticated one.
+pub fn anonymous_client() -> Client {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
 /// Build a reqwest client with the given ExHentai cookies baked in.
+/// Prefer `SharedClient` over calling this per request.
 pub fn build_client(cookies: &ExhCookies) -> Result<Client, String> {
     let jar = Arc::new(Jar::default());
     let url: Url = EXH_BASE.parse().map_err(|e: url::ParseError| e.to_string())?;
@@ -191,6 +280,9 @@ pub fn build_client(cookies: &ExhCookies) -> Result<Client, String> {
     Client::builder()
         .cookie_provider(jar)
         .user_agent(ua)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .pool_idle_timeout(Duration::from_secs(90))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -226,7 +318,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         ("PassWord", password),
     ];
 
-    tracing::info!("[login_with_credentials] POSTing to {}", login_url);
+    tracing::debug!("[login_with_credentials] POSTing to {}", login_url);
 
     let resp = client
         .post(login_url)
@@ -239,7 +331,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .map_err(|e| format!("Network error during login: {}", e))?;
 
     let status = resp.status();
-    tracing::info!("[login_with_credentials] login response status: {}", status);
+    tracing::debug!("[login_with_credentials] login response status: {}", status);
 
     // Log all Set-Cookie headers from the response.
     let set_cookie_values: Vec<String> = resp
@@ -248,9 +340,9 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .iter()
         .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
         .collect();
-    tracing::info!("[login_with_credentials] Set-Cookie headers ({} total):", set_cookie_values.len());
+    tracing::debug!("[login_with_credentials] Set-Cookie headers ({} total):", set_cookie_values.len());
     for sc in &set_cookie_values {
-        tracing::info!("  Set-Cookie: {}", sc);
+        tracing::debug!("  Set-Cookie: {}", sc.split('=').next().unwrap_or(""));
     }
 
     // 200 or 302 both indicate the POST was accepted; anything else is an error.
@@ -274,7 +366,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         }
     }
 
-    tracing::info!(
+    tracing::debug!(
         "[login_with_credentials] extracted ipb_member_id='{}' ipb_pass_hash='{}'",
         if ipb_member_id.is_empty() { "<empty>" } else { "<set>" },
         if ipb_pass_hash.is_empty() { "<empty>" } else { "<set>" },
@@ -291,7 +383,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         ipb_member_id, ipb_pass_hash
     );
 
-    tracing::info!("[login_with_credentials] GETting {} for igneous", EXH_BASE);
+    tracing::debug!("[login_with_credentials] GETting {} for igneous", EXH_BASE);
 
     let exh_resp = client
         .get(EXH_BASE)
@@ -301,7 +393,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .map_err(|e| format!("Network error fetching igneous: {}", e))?;
 
     let exh_status = exh_resp.status();
-    tracing::info!("[login_with_credentials] exhentai response status: {}", exh_status);
+    tracing::debug!("[login_with_credentials] exhentai response status: {}", exh_status);
 
     let exh_set_cookies: Vec<String> = exh_resp
         .headers()
@@ -309,9 +401,10 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         .iter()
         .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
         .collect();
-    tracing::info!("[login_with_credentials] exhentai Set-Cookie headers ({}):", exh_set_cookies.len());
+    tracing::debug!("[login_with_credentials] exhentai Set-Cookie headers ({}):", exh_set_cookies.len());
     for sc in &exh_set_cookies {
-        tracing::info!("  Set-Cookie: {}", sc);
+        // Cookie names only: values are credentials and must never be logged.
+        tracing::debug!("  Set-Cookie: {}", sc.split('=').next().unwrap_or(""));
     }
 
     // Step 4: Extract igneous.
@@ -320,7 +413,7 @@ pub async fn login_with_credentials(username: &str, password: &str) -> Result<Ex
         if let Some(pair) = sc.split(';').next() {
             let pair = pair.trim();
             if let Some(val) = pair.strip_prefix("igneous=") {
-                tracing::info!("[login_with_credentials] igneous value: '{}'", val);
+                tracing::debug!("[login_with_credentials] igneous present (len {})", val.len());
                 if val != "mystery" {
                     igneous = val.to_string();
                 }
@@ -387,7 +480,7 @@ pub async fn fetch_gallery_listing(
         None => format!("{}/", EXH_BASE),
     };
 
-    tracing::info!("[fetch_gallery_listing] requesting URL: {}", url);
+    tracing::debug!("[fetch_gallery_listing] requesting URL: {}", url);
 
     let response = client
         .get(&url)
@@ -409,7 +502,7 @@ pub async fn fetch_gallery_listing(
     match parser::parse_gallery_listing(&body) {
         Ok(listing) => {
             rate_limiter.report_success().await;
-            tracing::info!(
+            tracing::debug!(
                 "[fetch_gallery_listing] parsed: {} galleries, next_url={:?}, first_3_gids={:?}",
                 listing.galleries.len(),
                 listing.next_url,
@@ -667,7 +760,7 @@ pub async fn fetch_search_results(
 ) -> Result<ListingPage, String> {
     rate_limiter.wait().await;
 
-    tracing::info!("[fetch_search_results] requesting URL: {}", url);
+    tracing::debug!("[fetch_search_results] requesting URL: {}", url);
 
     let response = client
         .get(url)
@@ -689,7 +782,7 @@ pub async fn fetch_search_results(
     match parser::parse_gallery_listing(&body) {
         Ok(listing) => {
             rate_limiter.report_success().await;
-            tracing::info!(
+            tracing::debug!(
                 "[fetch_search_results] parsed: {} galleries, has_next={}, next_url={:?}",
                 listing.galleries.len(),
                 listing.next_url.is_some(),
@@ -756,7 +849,7 @@ pub async fn fetch_favorites_page(
 ) -> Result<(ListingPage, Vec<crate::models::FavoriteFolder>), String> {
     rate_limiter.wait().await;
 
-    tracing::info!("[fetch_favorites_page] requesting URL: {}", url);
+    tracing::debug!("[fetch_favorites_page] requesting URL: {}", url);
 
     let response = client
         .get(url)
@@ -811,7 +904,7 @@ pub async fn submit_favorite(
     };
     let note = if favcat.is_none() { "" } else { favnote };
 
-    tracing::info!(
+    tracing::debug!(
         "[submit_favorite] gid={} token={} favcat={} note_len={}",
         gid, token, favcat_str, note.len()
     );
@@ -845,5 +938,43 @@ pub fn build_favorites_url(favcat: Option<u8>) -> String {
     match favcat {
         Some(idx) => format!("{}/favorites.php?favcat={}", EXH_BASE, idx),
         None => format!("{}/favorites.php", EXH_BASE),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Concurrent callers must be spaced `min_delay` apart, not released together.
+    #[tokio::test]
+    async fn rate_limiter_spaces_concurrent_callers() {
+        let limiter = Arc::new(RateLimiter::new(100));
+        let start = Instant::now();
+        let mut handles = Vec::new();
+        for _ in 0..3 {
+            let l = limiter.clone();
+            handles.push(tokio::spawn(async move {
+                l.wait().await;
+                Instant::now()
+            }));
+        }
+        let mut times: Vec<Duration> = Vec::new();
+        for h in handles {
+            times.push(h.await.unwrap() - start);
+        }
+        times.sort();
+        assert!(times[0] < Duration::from_millis(50), "first request goes immediately: {:?}", times);
+        assert!(times[1] >= Duration::from_millis(95), "second waits one slot: {:?}", times);
+        assert!(times[2] >= Duration::from_millis(195), "third waits two slots: {:?}", times);
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_circuit_breaker_blocks() {
+        let limiter = RateLimiter::new(10);
+        for _ in 0..FAILURE_THRESHOLD {
+            limiter.report_failure().await;
+        }
+        let r = tokio::time::timeout(Duration::from_millis(200), limiter.wait()).await;
+        assert!(r.is_err(), "wait() should block while the breaker is open");
     }
 }

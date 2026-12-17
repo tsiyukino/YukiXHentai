@@ -195,11 +195,6 @@
     transition: color 0.15s, background 0.15s;
   }
 
-  .close-btn:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-  }
-
   .folder-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -220,12 +215,6 @@
     transition: background 0.12s, border-color 0.12s, color 0.12s;
     text-align: left;
     overflow: hidden;
-  }
-
-  .folder-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-    border-color: var(--border-strong);
   }
 
   .folder-btn.selected {
@@ -321,19 +310,10 @@
     color: #fff;
   }
 
-  .btn-primary:hover:not(:disabled) {
-    background: var(--accent-hover);
-  }
-
   .btn-secondary {
     background: var(--bg-secondary);
     color: var(--text-secondary);
     border: 1px solid var(--border-strong);
-  }
-
-  .btn-secondary:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .btn-danger {
@@ -343,7 +323,27 @@
     margin-right: auto;
   }
 
-  .btn-danger:hover:not(:disabled) {
-    opacity: 0.85;
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .close-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+    .folder-btn:not(.selected):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .btn-danger:hover:not(:disabled) {
+      opacity: 0.85;
+    }
   }
 </style>

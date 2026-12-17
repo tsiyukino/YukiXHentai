@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmDialog } from "$lib/stores/dialog";
   import { onMount } from "svelte";
   import { t } from "$lib/i18n";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -94,8 +95,8 @@
     if (e.key === "Escape") attemptClose();
   }
 
-  function attemptClose() {
-    if (dirty && !confirm($t("local.unsaved_changes"))) return;
+  async function attemptClose() {
+    if (dirty && !(await confirmDialog({ title: $t("local.unsaved_changes"), danger: true }))) return;
     onClose();
   }
 
@@ -176,7 +177,7 @@
         filters: [{ name: "Image", extensions: ["jpg", "jpeg", "png", "webp"] }],
       });
       if (!rawPaths || (rawPaths as string[]).length === 0) return;
-      const insertAfter = pages.length > 0 ? pages[pages.length - 1].pageIndex : -1;
+      const insertAfter = pages.length > 0 ? pages[pages.length - 1].page_index : -1;
       const newPages = await insertLocalPages(gallery.gid, rawPaths as string[], insertAfter);
       pages = [...pages, ...newPages];
     } catch (err) {
@@ -471,11 +472,6 @@
     transition: color 0.15s, background 0.15s;
   }
 
-  .close-btn:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-  }
-
   /* ── Body ────────────────────────────────────────── */
 
   .editor-body {
@@ -649,11 +645,6 @@
     transition: color 0.1s, background 0.1s;
   }
 
-  .tag-remove:hover {
-    color: var(--red);
-    background: var(--danger-bg);
-  }
-
   .add-tag-row {
     display: flex;
     gap: 6px;
@@ -755,8 +746,6 @@
     transition: opacity 0.15s;
   }
 
-  .page-thumb:hover .page-remove-btn { opacity: 1; }
-
   .empty-pages {
     font-size: 0.78rem;
     color: var(--text-muted);
@@ -783,8 +772,6 @@
     transition: background 0.15s;
   }
 
-  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-
   .btn-primary:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -802,13 +789,31 @@
     white-space: nowrap;
   }
 
-  .btn-outline:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .btn-outline:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .close-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+    .tag-remove:hover {
+      color: var(--red);
+      background: var(--danger-bg);
+    }
+    .page-thumb:hover .page-remove-btn {
+   opacity: 1; 
+    }
+    .btn-primary:hover:not(:disabled) {
+   background: var(--accent-hover); 
+    }
+    .btn-outline:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 </style>

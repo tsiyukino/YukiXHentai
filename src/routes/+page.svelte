@@ -25,6 +25,8 @@
   import LocalPage from "$lib/components/LocalPage.svelte";
   import LocalGalleryDetail from "$lib/components/LocalGalleryDetail.svelte";
   import LocalGalleryReader from "$lib/components/LocalGalleryReader.svelte";
+  import Toaster from "$lib/components/Toaster.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
 
   let ready = $state(false);
 
@@ -44,16 +46,23 @@
     ready = true;
   });
 
-  // Keep data-theme attribute in sync with store
+  // Keep data-theme attribute in sync with store, and remember it locally so
+  // app.html can apply it before first paint (no light→dark flash on startup).
   $effect(() => {
     document.documentElement.setAttribute("data-theme", $theme);
+    // app.html sets an inline pre-paint background; hand control back to the CSS vars.
+    document.documentElement.style.backgroundColor = "";
+    try { localStorage.setItem("yx-theme", $theme); } catch {}
   });
 </script>
 
 <div class="app" class:phone={$deviceClass === "phone"} class:tablet={$deviceClass === "tablet"}>
   <!-- Desktop/Tablet: custom titlebar with window controls -->
   {#if $deviceClass !== "phone"}
-    <div class="titlebar">
+    <!-- data-tauri-drag-region: the window is undecorated, so this bar is the only
+         way to move it (and double-click to maximize). -webkit-app-region is an
+         Electron-only property and does nothing in Tauri. -->
+    <div class="titlebar" data-tauri-drag-region>
       <WindowControls />
     </div>
   {/if}
@@ -66,12 +75,17 @@
   {:else if !$isLoggedIn}
     <LoginForm />
   {:else}
-    <!-- Phone layout: top bar + content + bottom tab bar -->
-    {#if $deviceClass === "phone"}
-      <MobileTopBar />
-      <!-- Sidebar renders as overlay drawer; it's always in the DOM but off-screen -->
+    <!-- One app tree for every device class. Phone only adds the top bar and
+         bottom tab bar around the same <main>, so crossing the phone breakpoint
+         (rotating a tablet, resizing the window) no longer unmounts the open
+         page and loses its scroll position and state. -->
+    <div class="app-body" class:phone-body={$deviceClass === "phone"}>
+      {#if $deviceClass === "phone"}
+        <MobileTopBar />
+      {/if}
+      <!-- On phone the sidebar renders as an off-screen overlay drawer. -->
       <Sidebar />
-      <main class="phone-main">
+      <main>
         <div class="page-content" class:hidden={$detailExpanded && !!$detailGallery}>
           {#if $currentPage === "home"}
             <GalleryGrid />
@@ -93,35 +107,10 @@
         </div>
         <GalleryDetail fullPage={$detailExpanded && !!$detailGallery} />
       </main>
-      <BottomTabBar />
-    {:else}
-      <!-- Desktop/Tablet layout: sidebar + main -->
-      <div class="app-body">
-        <Sidebar />
-        <main>
-          <div class="page-content" class:hidden={$detailExpanded && !!$detailGallery}>
-            {#if $currentPage === "home"}
-              <GalleryGrid />
-            {:else if $currentPage === "search"}
-              <SearchPage />
-            {:else if $currentPage === "popular"}
-              <PlaceholderPage titleKey="popular_page.title" messageKey="popular_page.coming_soon" icon="popular" />
-            {:else if $currentPage === "favorites"}
-              <FavoritesPage />
-            {:else if $currentPage === "watched"}
-              <PlaceholderPage titleKey="watched_page.title" messageKey="watched_page.coming_soon" icon="watched" />
-            {:else if $currentPage === "history"}
-              <HistoryPage />
-            {:else if $currentPage === "downloads"}
-              <LocalPage />
-            {:else if $currentPage === "settings"}
-              <SettingsPage />
-            {/if}
-          </div>
-          <GalleryDetail fullPage={$detailExpanded && !!$detailGallery} />
-        </main>
-      </div>
-    {/if}
+      {#if $deviceClass === "phone"}
+        <BottomTabBar />
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -132,76 +121,95 @@
 <LocalGalleryDetail />
 <LocalGalleryReader />
 
+<ConfirmDialog />
+<Toaster />
+
 <style>
+  /* Design direction: the covers carry the colour. Chrome is quiet, neutral
+     graphite / paper; one accent (a rose red, the genre's own colour) is
+     used only for primary actions, selection and progress. No gradients or
+     glows in the chrome. */
   :root,
   :root[data-theme="light"] {
-    /* ── Light design palette (reference-matched) ────────── */
     --bg-primary: #ffffff;
-    --bg-secondary: #f8f8fa;
-    --bg-tertiary: #f0f0f4;
-    --bg-elevated: #eeeef2;
-    --bg-hover: #f0f0f4;
-    --text-primary: #1a1a2e;
-    --text-secondary: #6b7280;
-    --text-muted: #9ca3af;
-    --accent: #7c3aed;
-    --accent-hover: #6d28d9;
-    --accent-subtle: rgba(124, 58, 237, 0.08);
-    --border: #f0f0f4;
-    --border-strong: #e5e7eb;
-    --green: #22c55e;
-    --red: #ef4444;
-    --yellow: #f59e0b;
+    --bg-secondary: #f4f4f3;
+    --bg-tertiary: #ececea;
+    --bg-elevated: #e4e4e1;
+    --bg-hover: #eeeeec;
+    --bg-active: #e6e6e3;
+    --text-primary: #1b1b1a;
+    --text-secondary: #5c5c58;
+    --text-muted: #8a8a85;
+    --accent: #d23f68;
+    --accent-hover: #bb3359;
+    --accent-subtle: rgba(210, 63, 104, 0.1);
+    --accent-strong-text: #b8325a;
+    --border: #e7e7e4;
+    --border-strong: #dadad6;
+    --green: #2f9e5b;
+    --red: #d9363e;
+    --yellow: #e0a116;
+    --star: #e0a116;
     --card-bg: #ffffff;
-    --card-border: #f0f0f4;
-    --card-border-hover: #d1d5db;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06);
-    --radius-sm: 8px;
-    --radius-md: 10px;
-    --radius-lg: 12px;
-    --scrollbar-thumb: #d1d5db;
-    --scrollbar-thumb-hover: #9ca3af;
-    --overlay-bg: rgba(0, 0, 0, 0.2);
-    --danger-border: #fecaca;
-    --danger-bg: #fef2f2;
-    --success-bg: #f0fdf4;
+    --card-border: #e7e7e4;
+    --card-border-hover: #cfcfca;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+    --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.14);
+    --shadow-card-hover: 0 8px 22px rgba(0, 0, 0, 0.14);
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+    --scrollbar-thumb: #d3d3cf;
+    --scrollbar-thumb-hover: #a9a9a4;
+    --overlay-bg: rgba(0, 0, 0, 0.32);
+    --glass-bg: rgba(255, 255, 255, 0.86);
+    --danger-border: #f1c4c6;
+    --danger-bg: #fdf1f1;
+    --success-bg: #eef8f2;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   :root[data-theme="dark"] {
-    /* ── Dark design palette ──────────────────────────────── */
-    --bg-primary: #111111;
-    --bg-secondary: #0f0f0f;
-    --bg-tertiary: #1a1a1a;
-    --bg-elevated: #222222;
-    --bg-hover: #252525;
-    --text-primary: #e8e8e8;
-    --text-secondary: #999999;
-    --text-muted: #666666;
-    --accent: #8b5cf6;
-    --accent-hover: #7c3aed;
-    --accent-subtle: rgba(139, 92, 246, 0.12);
-    --border: #1e1e1e;
-    --border-strong: #2a2a2a;
-    --green: #22c55e;
-    --red: #ef4444;
-    --yellow: #f59e0b;
-    --card-bg: #1a1a1a;
-    --card-border: #1e1e1e;
-    --card-border-hover: #333333;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.2);
-    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.3);
-    --scrollbar-thumb: #333333;
-    --scrollbar-thumb-hover: #444444;
+    --bg-primary: #18181a;
+    --bg-secondary: #121213;
+    --bg-tertiary: #212124;
+    --bg-elevated: #29292c;
+    --bg-hover: #222225;
+    --bg-active: #2a2a2e;
+    --text-primary: #e8e6e3;
+    --text-secondary: #a5a29d;
+    --text-muted: #75736f;
+    --accent: #e5527a;
+    --accent-hover: #d2456c;
+    --accent-subtle: rgba(229, 82, 122, 0.14);
+    --accent-strong-text: #f07a9a;
+    --border: #232326;
+    --border-strong: #303034;
+    --green: #3fb771;
+    --red: #ec5a5f;
+    --yellow: #e8ad2c;
+    --star: #e8ad2c;
+    --card-bg: #1c1c1e;
+    --card-border: #262629;
+    --card-border-hover: #3a3a3f;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
+    --shadow-card-hover: 0 10px 26px rgba(0, 0, 0, 0.5);
+    --scrollbar-thumb: #343438;
+    --scrollbar-thumb-hover: #4a4a4f;
     --overlay-bg: rgba(0, 0, 0, 0.6);
-    --danger-border: rgba(239, 68, 68, 0.3);
-    --danger-bg: rgba(239, 68, 68, 0.1);
-    --success-bg: rgba(34, 197, 94, 0.1);
+    --glass-bg: rgba(24, 24, 26, 0.86);
+    --danger-border: rgba(236, 90, 95, 0.35);
+    --danger-bg: rgba(236, 90, 95, 0.1);
+    --success-bg: rgba(63, 183, 113, 0.1);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   :global(body) {
     margin: 0;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
     font-size: 14px;
     line-height: 1.5;
     color: var(--text-primary);
@@ -212,6 +220,55 @@
 
   :global(*) {
     box-sizing: border-box;
+  }
+
+  :global(html) {
+    background-color: var(--bg-secondary);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* App-like controls: no 300ms double-tap delay, no accidental text selection
+     when clicking quickly, no ghost-dragging of icons. */
+  :global(button),
+  :global([role="button"]),
+  :global(a) {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  :global(img),
+  :global(svg) {
+    -webkit-user-drag: none;
+  }
+
+  /* utils/fadeIn: images fade in once decoded instead of popping in. */
+  :global(img.fade-in) {
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+  :global(img.fade-in.loaded) {
+    opacity: 1;
+  }
+
+  /* Keyboard focus is visible everywhere; mouse clicks don't leave rings. */
+  :global(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  :global(:focus:not(:focus-visible)) {
+    outline: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global(*),
+    :global(*::before),
+    :global(*::after) {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   :global(::-webkit-scrollbar) {
@@ -233,7 +290,7 @@
 
   /* Phone: enforce minimum touch targets on all interactive elements */
   @media (max-width: 599px) {
-    :global(button:not(.thumb-item):not(.preset-btn):not(.scope-tab):not(.tag-pill):not(.cat-chip):not(.input-clear):not(.quick-filter-clear):not(.history-clear):not(.advanced-toggle)) {
+    :global(button:not(.thumb-item):not(.preset-btn):not(.scope-tab):not(.tag-pill):not(.cat-chip):not(.input-clear):not(.quick-filter-clear):not(.history-clear):not(.advanced-toggle):not(.tag-chip):not(.segmented-btn)) {
       min-height: 44px;
     }
     :global(input[type="text"], input[type="number"], input[type="password"]) {
@@ -268,8 +325,13 @@
     justify-content: flex-end;
     background: var(--bg-primary);
     border-bottom: 1px solid var(--border);
-    -webkit-app-region: drag;
     z-index: 100;
+  }
+
+  /* Overlays (detail panel) start below the custom titlebar so the window
+     controls stay usable while a panel is open. */
+  .app:not(.phone) {
+    --titlebar-h: 32px;
   }
 
   .app-body {
@@ -287,14 +349,9 @@
     background: var(--bg-secondary);
   }
 
-  /* Phone: main fills between top bar and bottom tab bar */
-  .phone-main {
-    flex: 1;
-    overflow: hidden;
-    display: flex;
+  /* Phone: top bar, main and bottom tab bar stack vertically. */
+  .app-body.phone-body {
     flex-direction: column;
-    min-width: 0;
-    background: var(--bg-secondary);
   }
 
   .page-content {

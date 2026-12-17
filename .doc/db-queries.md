@@ -1,14 +1,22 @@
 # Database Queries
-> Last updated: 2026-03-22 (metadata enrichment queries) | Affects: src-tauri/src/db/
+> Last updated: 2026-12-17 (transactions, batch browse upsert, pragmas) | Affects: src-tauri/src/db/
 
 ## upsert_gallery_with_source
 - **Signature:** `fn upsert_gallery_with_source(&self, gallery: &Gallery, metadata_source: &str) -> Result<(), String>`
 - **Used by:** `upsert_gallery`, `upsert_gallery_browse`
-- **Notes:** INSERT OR UPDATE on gid. Sets metadata_source and updated_at. Preserves thumb_path. Replaces tags. Updates FTS5.
+- **Notes:** INSERT OR UPDATE on gid. Sets metadata_source and updated_at. Preserves thumb_path. Replaces tags. Updates FTS5. Runs in ONE transaction (logic in free fn `upsert_gallery_on(conn, ..)`).
+
+## upsert_galleries_browse
+- **Signature:** `fn upsert_galleries_browse(&self, galleries: &[Gallery]) -> Result<(), String>`
+- **Used by:** `sync_next_page`, `sync_gallery_page`, `sync_galleries`, `search_exhentai`, `fetch_favorites`
+- **Notes:** Whole listing page in one transaction; same per-gallery semantics as `upsert_gallery_browse`.
+
+## Connection pragmas (both DBs)
+- `apply_performance_pragmas`: `synchronous=NORMAL` (safe with WAL, no fsync per commit), `temp_store=MEMORY`, `cache_size=-16000`, `busy_timeout` 5s.
 
 ## upsert_gallery_browse
 - **Signature:** `fn upsert_gallery_browse(&self, gallery: &Gallery) -> Result<(), String>`
-- **Used by:** `commands::sync_gallery_page`, `commands::sync_galleries`, `commands::sync_next_page`
+- **Used by:** single-gallery callers; listing pages use `upsert_galleries_browse`
 - **Notes:** Browse-source upsert. If gallery already has metadata_source='api', only updates thumb_url/thumb_path (preserves richer API data). Otherwise delegates to `upsert_gallery_with_source` with "browse".
 
 ## upsert_gallery
@@ -33,7 +41,7 @@
 ## get_galleries_by_gids
 - **Signature:** `fn get_galleries_by_gids(&self, gids: &[i64]) -> Result<Vec<Gallery>, String>`
 - **Used by:** `commands::sync_next_page`
-- **Notes:** Fetches galleries by specific gids with tags, preserving input order.
+- **Notes:** Fetches galleries by specific gids with tags, preserving input order. Two queries total (rows + all tags via `gid IN (...)`), not one tag query per gallery.
 
 ## search_galleries
 - **Signature:** `fn search_galleries(&self, filter: &FilterParams, sort: &SortParams, offset: i64, limit: i64) -> Result<GalleryPage, String>`

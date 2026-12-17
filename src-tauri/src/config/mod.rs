@@ -48,7 +48,7 @@ fn default_theme() -> String {
 }
 
 /// Storage preferences section of the config.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageConfig {
     /// Custom cache directory. None = platform default.
     pub cache_dir: Option<String>,
@@ -58,10 +58,55 @@ pub struct StorageConfig {
     /// Custom library directory. None = platform default data_local_dir/yukixhentai/library.
     #[serde(default)]
     pub library_dir: Option<String>,
+    /// Maximum size of the thumbnail caches (grid covers + page previews) in MB.
+    /// Trimmed oldest-first at startup. Range: 128–8192. Default: 1024.
+    #[serde(default = "default_thumb_cache_max_mb")]
+    pub thumb_cache_max_mb: u64,
+    /// Browse galleries not seen for this many days are forgotten at startup
+    /// (unless read, in history or favourited). Range: 1–365. Default: 30.
+    #[serde(default = "default_gallery_retention_days")]
+    pub gallery_retention_days: i64,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: None,
+            read_cache_max_mb: default_read_cache_max_mb(),
+            library_dir: None,
+            thumb_cache_max_mb: default_thumb_cache_max_mb(),
+            gallery_retention_days: default_gallery_retention_days(),
+        }
+    }
 }
 
 fn default_read_cache_max_mb() -> u64 {
     512
+}
+
+fn default_thumb_cache_max_mb() -> u64 {
+    1024
+}
+
+fn default_gallery_retention_days() -> i64 {
+    30
+}
+
+/// Name of the folder the app creates inside a user-chosen cache folder.
+/// Everything the app caches lives in here, so clearing the cache can never
+/// touch the user's own files next to it.
+pub const CUSTOM_CACHE_SUBDIR: &str = "YukiXHentai Cache";
+
+impl StorageConfig {
+    /// The cache folder actually used: `<custom>/YukiXHentai Cache` when the
+    /// user picked one (not on iOS, whose sandbox forbids it), else `default`.
+    pub fn effective_cache_dir(&self, default: &std::path::Path) -> std::path::PathBuf {
+        #[cfg(not(target_os = "ios"))]
+        if let Some(custom) = self.cache_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+            return std::path::Path::new(custom).join(CUSTOM_CACHE_SUBDIR);
+        }
+        default.to_path_buf()
+    }
 }
 
 /// History retention settings.

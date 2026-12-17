@@ -1,12 +1,12 @@
 <script lang="ts">
   import { t } from "$lib/i18n";
-  import { currentPage } from "$lib/stores/navigation";
+  import { currentPage, navigateTo } from "$lib/stores/navigation";
   import { theme } from "$lib/stores/ui";
   import type { Theme } from "$lib/stores/ui";
   import { setTheme } from "$lib/api/reader";
 
   function goSettings() {
-    $currentPage = "settings";
+    navigateTo("settings");
   }
 
   function toggleTheme() {
@@ -40,9 +40,9 @@
 <style>
   .mobile-top-bar {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
-    padding: 0 16px;
+    padding: 0 8px 0 16px;
     padding-top: env(safe-area-inset-top, 0px);
     height: calc(52px + env(safe-area-inset-top, 0px));
     background: var(--bg-primary);
@@ -52,6 +52,9 @@
   }
 
   .app-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     font-size: 1rem;
     font-weight: 700;
     color: var(--text-primary);

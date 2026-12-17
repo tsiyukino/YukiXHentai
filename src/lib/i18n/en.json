@@ -10,7 +10,8 @@
     "watched": "Watched",
     "history": "History",
     "downloads": "Local",
-    "settings": "Settings"
+    "settings": "Settings",
+    "library": "Library"
   },
   "auth": {
     "title": "ExHentai Login",
@@ -28,6 +29,7 @@
     "use_credentials": "Sign in via browser instead"
   },
   "gallery": {
+    "refresh": "Refresh",
     "count": "{count} galleries",
     "filtered": "Filtered",
     "no_match": "No galleries match your filters.",
@@ -95,7 +97,15 @@
     "delete_local_confirm": "Remove this gallery from your local library? This will also delete the files on disk.",
     "delete_local_success": "Gallery deleted from local library.",
     "sync_local": "Sync",
-    "sync_local_no_origin": "This gallery has no origin — sync is unavailable."
+    "sync_local_no_origin": "This gallery has no origin — sync is unavailable.",
+    "pages_failed": "Couldn't load the page list.",
+    "open_page": "Open page {page}",
+    "deleted_local": "Removed from library",
+    "n_pages": "{count} pages",
+    "read_progress": "Read up to page {page} of {total}",
+    "continue_page": "Continue · p.{page}",
+    "favorited": "Favorited",
+    "search_tag": "Search this tag"
   },
   "reader": {
     "page_of": "{current} / {total}",
@@ -105,7 +115,19 @@
     "failed_page": "Failed to load page {page}",
     "retry": "Retry",
     "prev": "Prev",
-    "next": "Next"
+    "next": "Next",
+    "rate_limited": "Image server is busy. Waiting a moment before the next page…",
+    "last_page": "This is the last page",
+    "ltr": "Left → Right",
+    "rtl": "Right → Left",
+    "direction_hint": "Reading direction",
+    "fit_screen": "Fit screen",
+    "fit_width": "Fit width",
+    "fit_hint": "Page fit",
+    "mode_hint": "Switch page / scroll mode",
+    "fullscreen": "Full screen",
+    "page_alt": "Page {page}",
+    "page_previews": "Page previews"
   },
   "settings": {
     "title": "Settings",
@@ -157,7 +179,39 @@
     "clear_cache_hint": "Delete all cached thumbnails and images. They will be re-downloaded as needed.",
     "clear_cache_confirm": "Are you sure? This will delete all cached images.",
     "clearing_cache": "Clearing...",
-    "cache_cleared": "Cache cleared — freed {size}"
+    "cache_cleared": "Cache cleared — freed {size}",
+    "restart_to_apply": "Folder saved. Restart the app to start using it.",
+    "restart_now": "Restart now",
+    "account_desc": "Your ExHentai sign-in.",
+    "signed_in": "Signed in",
+    "not_signed_in": "Not signed in",
+    "signed_in_hint": "Your session cookies are stored on this device only.",
+    "sign_in_again": "Sign in again",
+    "theme_desc": "How the app looks.",
+    "layout_pinned": "The layout is pinned to a preset.",
+    "preference_desc": "Language and general behaviour.",
+    "storage_desc": "Cache folders and limits. Limits are applied the next time the app starts.",
+    "read_cache_max": "Page cache limit",
+    "read_cache_hint": "Full-size pages kept on disk so re-reading is instant.",
+    "read_cache_usage": "{used} of {max} used · {files} files",
+    "thumb_cache_max": "Thumbnail cache limit",
+    "thumb_cache_hint": "Covers and page previews. The oldest are removed at startup when over the limit.",
+    "gallery_retention": "Forget unopened galleries after",
+    "gallery_retention_hint": "Galleries you only scrolled past are removed from the local database. Anything you read or favourited is kept.",
+    "history_retention": "Keep reading history",
+    "history_retention_hint": "Older reading history is deleted when the app closes. Search history is never deleted automatically.",
+    "keep_forever": "Forever",
+    "n_days": "{n} days",
+    "one_year": "1 year",
+    "danger_zone": "Danger zone",
+    "clear_read_cache": "Clear page cache",
+    "clear_read_cache_hint": "Delete the full-size pages kept for re-reading.",
+    "clear_read_cache_confirm": "Delete all cached full-size pages? They will be downloaded again when you read.",
+    "read_cache_cleared": "Page cache cleared — freed {size}",
+    "soon": "Soon",
+    "network_desc": "Proxy support is on the way.",
+    "downloads_desc": "Where downloaded galleries are saved.",
+    "library_folder_hint": "Downloaded galleries are stored here. Restart required after changing."
   },
   "downloads_page": {
     "title": "Downloads",
@@ -168,7 +222,12 @@
   "history_page": {
     "title": "History",
     "empty": "No reading history yet.",
-    "pages_read": "{count} pages read"
+    "pages_read": "{count} pages read",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "unknown_gallery": "Gallery #{gid}",
+    "finished": "Finished",
+    "load_more": "Load more"
   },
   "favorites_page": {
     "title": "Favorites",
@@ -280,5 +339,8 @@
     "resume": "Resume",
     "cancel": "Cancel",
     "cancel_confirm": "Cancel all downloads?"
+  },
+  "placeholder": {
+    "search_instead": "Search galleries instead"
   }
 }

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, untrack } from "svelte";
+  import { createThumbRequester } from "$lib/utils/thumbRequests";
   import { get } from "svelte/store";
   import { t } from "$lib/i18n";
   import {
-    searchExhentai, onThumbnailReady, downloadThumbnailsForGids,
+    searchExhentai, onThumbnailsReadyBatched, applyThumbPaths, downloadThumbnailsForGids,
     startEnrichment, onGalleryEnriched, getSearchHistory, clearSearchHistory,
   } from "$lib/api/galleries";
   import type { Gallery, AdvancedSearchOptions, SearchHistoryEntry, TagSuggestion } from "$lib/api/galleries";
@@ -14,6 +15,7 @@
     searchLoading, searchCategoryMask, searchAdvancedOptions, searchHideFilter,
     searchIncludeTags, searchExcludeTags,
     searchSortScope, searchSortFetchProgress, searchSortActive, searchSortedGalleries,
+    searchRunPending,
     emptySearchSortFetchProgress,
   } from "$lib/stores/search";
   import type { SearchSortField } from "$lib/stores/search";
@@ -23,6 +25,9 @@
   import GalleryListItem from "./GalleryListItem.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
+  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
+  import { deviceClass } from "$lib/stores/ui";
+  import { categoryColor } from "$lib/utils/category";
   import TagInputAutocomplete from "./TagInputAutocomplete.svelte";
 
   // ── Category definitions ─────────────────────────────────────────────
@@ -116,6 +121,16 @@
   let hideFilterTimer: ReturnType<typeof setTimeout> | null = null;
 
   $effect(() => { $searchHideFilter = debouncedHideFilter; });
+
+  // A tag chip or "Search similar" elsewhere asked for a search: run it now.
+  $effect(() => {
+    if (!$searchRunPending) return;
+    untrack(() => {
+      $searchRunPending = false;
+      inputValue = $searchQuery;
+      executeSearch($searchQuery);
+    });
+  });
 
   function onHideFilterInput(value: string) {
     hideFilterInput = value;
@@ -425,7 +440,6 @@
   function handleInputFocus() {
     loadHistory();
     showHistory = true;
-    showTagDropdown = false;
   }
 
   function handleInputBlur() {
@@ -442,55 +456,28 @@
   }
 
   // ── Viewport-driven thumbnail downloading ────────────────────────────
-  let thumbDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingThumbGids = new Set<number>();
-  let requestedThumbGids = new Set<number>();
+  const thumbs = createThumbRequester({
+    hasThumb: (gid) => !!get(searchResults).find((g) => g.gid === gid)?.thumb_path,
+    onRetryWindow: () => { recheckTrigger++; },
+  });
 
   function handleVisibleRangeChanged(startIdx: number, endIdx: number) {
     const source = $searchSortActive
       ? $searchSortedGalleries
       : (debouncedHideFilter.trim() ? filteredResults : $searchResults);
-    const newGids: number[] = [];
-    for (let i = startIdx; i < endIdx && i < source.length; i++) {
-      const g = source[i];
-      if (!g.thumb_path && g.thumb_url && !requestedThumbGids.has(g.gid)) {
-        newGids.push(g.gid);
-        pendingThumbGids.add(g.gid);
-      }
-    }
-    if (newGids.length === 0) return;
-
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
-    thumbDebounceTimer = setTimeout(() => {
-      const gids = [...pendingThumbGids];
-      pendingThumbGids.clear();
-      if (gids.length === 0) return;
-      for (const gid of gids) requestedThumbGids.add(gid);
-      downloadThumbnailsForGids(gids).catch((err) => {
-        console.error("[SearchPage] thumbnail download error:", err);
-        for (const gid of gids) requestedThumbGids.delete(gid);
-      });
-    }, 150);
+    thumbs.requestRange(source, startIdx, endIdx);
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────
   let unlisteners: (() => void)[] = [];
 
   onMount(async () => {
-    const unlistenThumb = await onThumbnailReady((event) => {
-      const idx = $searchResults.findIndex(g => g.gid === event.gid);
-      if (idx >= 0) {
-        const updated = [...$searchResults];
-        updated[idx] = { ...updated[idx], thumb_path: event.path };
-        $searchResults = updated;
-      }
+    const unlistenThumb = await onThumbnailsReadyBatched((paths) => {
+      const updated = applyThumbPaths($searchResults, paths);
+      if (updated !== $searchResults) $searchResults = updated;
       // Also patch sortedUnfiltered so sorted view stays up-to-date.
-      const sidx = sortedUnfiltered.findIndex(g => g.gid === event.gid);
-      if (sidx >= 0) {
-        const su = [...sortedUnfiltered];
-        su[sidx] = { ...su[sidx], thumb_path: event.path };
-        sortedUnfiltered = su;
-      }
+      const su = applyThumbPaths(sortedUnfiltered, paths);
+      if (su !== sortedUnfiltered) sortedUnfiltered = su;
     });
     unlisteners.push(unlistenThumb);
 
@@ -521,7 +508,7 @@
   onDestroy(() => {
     for (const unlisten of unlisteners) unlisten();
     if (hideFilterTimer) clearTimeout(hideFilterTimer);
-    if (thumbDebounceTimer) clearTimeout(thumbDebounceTimer);
+    thumbs.dispose();
   });
 </script>
 
@@ -624,6 +611,8 @@
           <button
             class="cat-chip"
             class:off={!isCategoryEnabled(cat.bit)}
+            style="--cat:{categoryColor(cat.name)}"
+            aria-pressed={isCategoryEnabled(cat.bit)}
             onclick={() => toggleCategory(cat.bit)}
           >
             {cat.name}
@@ -756,6 +745,8 @@
               <button
                 class="cat-chip"
                 class:off={!isCategoryEnabled(cat.bit)}
+                style="--cat:{categoryColor(cat.name)}"
+                aria-pressed={isCategoryEnabled(cat.bit)}
                 onclick={() => toggleCategory(cat.bit)}
               >
                 {cat.name}
@@ -1109,9 +1100,11 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$searchSortActive ? $searchSortedGalleries : filteredResults}
-        rowHeight={Math.round($cardSize * (4/3) + 138)}
-        columnMinWidth={$cardSize}
-        gap={16}
+        rowHeight={cardRowHeight}
+        columnMinWidth={$deviceClass === "phone" ? 140 : $cardSize}
+        gap={$deviceClass === "phone" ? 12 : 20}
+        padX={$deviceClass === "phone" ? 12 : 32}
+        padY={$deviceClass === "phone" ? 14 : 32}
         buffer={8}
         onScrollNearEnd={handleScrollEnd}
         onVisibleRangeChanged={handleVisibleRangeChanged}
@@ -1133,7 +1126,7 @@
     {:else}
       <VirtualList
         items={$searchSortActive ? $searchSortedGalleries : filteredResults}
-        rowHeight={72}
+        rowHeight={LIST_ROW_HEIGHT}
         gap={5}
         buffer={20}
         onScrollNearEnd={handleScrollEnd}
@@ -1250,10 +1243,6 @@
     transition: color 0.15s;
   }
 
-  .input-clear:hover {
-    color: var(--text-primary);
-  }
-
   .search-btn {
     padding: 0.6rem 1.2rem;
     border-radius: var(--radius-sm);
@@ -1266,10 +1255,6 @@
     transition: background 0.15s;
     flex-shrink: 0;
     align-self: flex-start;
-  }
-
-  .search-btn:hover:not(:disabled) {
-    background: var(--accent-hover);
   }
 
   .search-btn:disabled {
@@ -1323,10 +1308,6 @@
     transition: color 0.15s;
   }
 
-  .history-clear:hover {
-    color: var(--red);
-  }
-
   .history-item {
     display: flex;
     align-items: center;
@@ -1342,11 +1323,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .history-item:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   /* ── Category chips ───────────────────────────────────────── */
 
   .category-chips {
@@ -1356,31 +1332,40 @@
   }
 
   .cat-chip {
-    padding: 4px 10px;
-    border-radius: 20px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px 0 8px;
+    border-radius: 5px;
     border: 1px solid var(--border-strong);
-    background: var(--accent-subtle);
-    color: var(--accent);
-    font-size: 0.72rem;
-    font-weight: 600;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 0.1s, color 0.1s, border-color 0.1s;
+    transition: background 0.1s, color 0.1s, border-color 0.1s, opacity 0.1s;
+  }
+  .cat-chip::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--cat);
   }
 
-  .cat-chip:hover {
-    border-color: var(--accent);
-  }
-
+  /* Excluded category: hollow swatch, struck-through label. */
   .cat-chip.off {
     background: transparent;
     color: var(--text-muted);
     border-color: var(--border);
-    opacity: 0.45;
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
   }
-
-  .cat-chip.off:hover {
-    border-color: var(--border-strong);
-    opacity: 0.7;
+  .cat-chip.off::before {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--cat);
+    opacity: 0.6;
   }
 
   /* ── Advanced options ─────────────────────────────────────── */
@@ -1398,10 +1383,6 @@
     padding: 0;
     transition: color 0.15s;
     align-self: flex-start;
-  }
-
-  .advanced-toggle:hover {
-    color: var(--text-primary);
   }
 
   .advanced-toggle svg {
@@ -1557,10 +1538,6 @@
     transition: color 0.15s;
   }
 
-  .quick-filter-clear:hover {
-    color: var(--text-primary);
-  }
-
   .empty {
     display: flex;
     flex-direction: column;
@@ -1589,11 +1566,6 @@
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
-  }
-
-  .tool-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .grid-scroll {
@@ -1733,11 +1705,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .sort-dir-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .sort-dir-btn.active {
     background: var(--accent-subtle);
     color: var(--accent);
@@ -1766,11 +1733,6 @@
     font-size: 0.72rem;
     cursor: pointer;
     transition: background 0.1s, color 0.1s, border-color 0.1s;
-  }
-
-  .sort-preset-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .sort-preset-btn.active {
@@ -1814,10 +1776,6 @@
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     margin-left: auto;
-  }
-
-  .sort-go-btn:hover:not(:disabled) {
-    background: var(--accent-subtle);
   }
 
   .sort-go-btn:disabled {
@@ -1883,11 +1841,6 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .sort-progress-cancel:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   /* ── Sort banner ───────────────────────────────────────────── */
 
   .sort-banner {
@@ -1916,11 +1869,6 @@
     padding: 0.2rem 0.6rem;
     cursor: pointer;
     transition: background 0.1s;
-  }
-
-  .sort-banner-clear:hover {
-    background: var(--accent);
-    color: #fff;
   }
 
   /* ── iOS filter button ────────────────────────────────────── */
@@ -2068,5 +2016,59 @@
   /* On iOS, history dropdown stays within search bar bounds */
   .ios-search-row .history-dropdown {
     right: 0;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .input-clear:hover {
+      color: var(--text-primary);
+    }
+    .search-btn:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    .history-clear:hover {
+      color: var(--red);
+    }
+    .history-item:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .cat-chip:hover {
+      border-color: var(--card-border-hover);
+    }
+    .cat-chip.off:hover {
+      border-color: var(--border-strong);
+      color: var(--text-secondary);
+    }
+    .advanced-toggle:hover {
+      color: var(--text-primary);
+    }
+    .quick-filter-clear:hover {
+      color: var(--text-primary);
+    }
+    .tool-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-dir-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-preset-btn:not(.active):hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-go-btn:hover:not(:disabled) {
+      background: var(--accent-subtle);
+    }
+    .sort-progress-cancel:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .sort-banner-clear:hover {
+      background: var(--accent);
+      color: #fff;
+    }
   }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmDialog } from "$lib/stores/dialog";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { t } from "$lib/i18n";
   import { categoryColor } from "$lib/utils/category";
@@ -88,7 +89,7 @@
 
   async function handleDelete() {
     if (!gallery) return;
-    const confirmed = confirm($t("detail.delete_local_confirm"));
+    const confirmed = await confirmDialog({ title: $t("detail.delete_local"), message: $t("detail.delete_local_confirm"), confirmLabel: $t("detail.delete_local"), danger: true });
     if (!confirmed) return;
     deleting = true;
     try {
@@ -134,7 +135,7 @@
           {#if imgSrc}
             <img src={imgSrc} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
           {:else if pages.length > 0}
-            <img src={convertFileSrc(pages[0].filePath)} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
+            <img src={convertFileSrc(pages[0].file_path)} alt={gallery.title} class:loaded={imgLoaded} onload={() => imgLoaded = true} />
           {/if}
         </div>
         <div class="top-info">
@@ -309,11 +310,6 @@
     transition: all 0.15s;
   }
 
-  .back-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .detail-body {
     flex: 1;
     overflow-y: auto;
@@ -464,10 +460,6 @@
     white-space: nowrap;
   }
 
-  .action-btn:hover {
-    background: var(--bg-elevated);
-  }
-
   .action-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -479,19 +471,10 @@
     color: #fff;
   }
 
-  .action-btn.primary:hover {
-    background: var(--accent-hover);
-    border-color: var(--accent-hover);
-  }
-
   .action-btn.danger {
     border-color: var(--danger-border);
     background: var(--danger-bg);
     color: var(--red);
-  }
-
-  .action-btn.danger:hover {
-    opacity: 0.85;
   }
 
   .error-msg {
@@ -565,10 +548,6 @@
     transition: opacity 0.15s;
   }
 
-  .page-thumb-wrapper:hover {
-    opacity: 0.8;
-  }
-
   .page-thumb {
     width: 100%;
     aspect-ratio: 2 / 3;
@@ -602,5 +581,27 @@
   .page-thumb-skeleton-num {
     font-size: 0.75rem;
     color: var(--text-muted);
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .back-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .action-btn:hover {
+      background: var(--bg-elevated);
+    }
+    .action-btn.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .action-btn.danger:hover {
+      opacity: 0.85;
+    }
+    .page-thumb-wrapper:hover {
+      opacity: 0.8;
+    }
   }
 </style>

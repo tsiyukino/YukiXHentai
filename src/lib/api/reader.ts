@@ -219,6 +219,20 @@ export async function registerDownloadSession(gid: number): Promise<void> {
   return invoke("register_download_session", { gid });
 }
 
+/**
+ * Tell the backend download queue which page the reader shows, so that page
+ * and its neighbours download first and far-away queued pages are dropped.
+ * Pass gid = null when the reader closes.
+ */
+export async function setReaderFocus(gid: number | null, pageIndex: number): Promise<void> {
+  return invoke("set_reader_focus", { gid, pageIndex });
+}
+
+/** Restart the app (cache and library folders are read at startup). */
+export async function relaunchApp(): Promise<void> {
+  return invoke("relaunch_app");
+}
+
 // ── Download progress events ─────────────────────────────────────────────
 
 export async function onImageDownloadProgress(

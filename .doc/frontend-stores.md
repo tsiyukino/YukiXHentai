@@ -94,8 +94,40 @@
 - **Shape:** `Writable<GalleryPages | null>`
 - **Used by:** `GalleryDetail.svelte`, `GalleryReader.svelte`, `+page.svelte`
 
-### readerPage / readerMode / readerSessionId
+### readerPage / readerSessionId
 - Reader navigation state.
+
+### readerMode / readerDirection / readerFit
+- **Shape:** `Writable<"page"|"scroll">`, `Writable<"ltr"|"rtl">`, `Writable<"screen"|"width">`
+- **Notes:** Reader preferences, persisted to localStorage (`yx-reader-mode`, `yx-reader-dir`, `yx-reader-fit`).
+
+## Gallery session (stores/gallerySession.svelte.ts)
+
+### GallerySession / openGallerySession / currentGallerySession / releaseGallerySession
+- **Used by:** `GalleryDetail.svelte`, `GalleryReader.svelte`
+- **State:** `totalPages`, `showkey`, `ready`, `error` (`$state`); `entries`, `thumbs`, `images` (`SvelteMap<pageIndex, …>`); `loadingImages`, `failedImages` (`SvelteSet`).
+- **Methods:** `start`, `retry`, `ensureBatch(dp)` (deduplicated, 4s cooldown after a failure), `ensureEntry(idx)`, `requestThumb(idx)` / `dropThumb(idx)` (newest request first, 6 at a time, at most 80 pending), `loadImage(idx)`, `retryImage(idx)`, `focus(idx)` (calls `set_reader_focus` and preloads +3/−1), `beginReading` / `endReading`, `pause` / `resume` (`set_active_detail_gallery`), `dispose`.
+- **Notes:** One session per open gallery, shared by the detail page and the reader. `openGallerySession` returns the existing session when the gid matches, so moving between detail and reader never refetches. Local galleries load all page paths from `get_local_gallery_pages` and never touch the network. Replaces the removed `pageThumbs` service and the `detailPageThumbs` / `detailBatchState` stores.
+
+## Search requests (stores/search.ts)
+
+### searchRunPending / requestSearch(query, includeTags)
+- **Used by:** `GalleryCard.svelte` (tag click), `GalleryDetail.svelte` (tag click, Search similar), `SearchPage.svelte` (runs it)
+- **Notes:** `requestSearch` sets `searchQuery`, replaces `searchIncludeTags`, clears `searchExcludeTags` and `searchResults`, and sets `searchRunPending`. SearchPage runs the search as soon as it sees the flag (on mount or while open) and clears it.
+
+## Feedback stores
+
+### toasts / toast() / dismissToast() (stores/toast.ts)
+- **Notes:** `toast(message, { kind?, duration?, action? })`. At most 4 visible; the same message is not stacked twice; `duration: 0` keeps it until dismissed. Rendered by `Toaster.svelte`.
+
+### confirmDialog() (stores/dialog.ts)
+- **Notes:** `confirmDialog({ title, message, confirmLabel?, danger? }): Promise<boolean>`. Rendered by `ConfirmDialog.svelte`.
+
+## Thumbnail requests (utils/thumbRequests.ts)
+
+### createThumbRequester({ hasThumb, onRetryWindow?, debounceMs?, retryAfterMs? })
+- **Used by:** `GalleryGrid.svelte`, `SearchPage.svelte`, `FavoritesPage.svelte`, `HistoryPage.svelte`
+- **Notes:** Collects visible gids without a cover and sends them in one debounced `download_thumbnails_for_gids` call. A gid that still has no thumbnail after `retryAfterMs` (20s) becomes requestable again. Methods: `want`, `requestRange`, `reset`, `dispose`, `isRequested`.
 
 ## Navigation stores (stores/navigation.ts)
 
@@ -108,12 +140,10 @@
 - **Shape:** `Writable<boolean>`
 - **Used by:** `Sidebar.svelte`
 
-## Page thumbnail service (stores/pageThumbs.ts)
-
-### enqueuePageThumb / resetPageThumbs / setThumbReadyCallback
-- **Exports:** `enqueuePageThumb(gid, pageIdx, thumbUrl)`, `resetPageThumbs(gid)`, `setThumbReadyCallback(cb | null)`
-- **Used by:** `GalleryDetail.svelte`, `GalleryReader.svelte`
-- **Notes:** Singleton service owning the concurrent page-thumbnail download queue (up to 6 in flight — matches JHentai/EhViewer safe concurrency for ehgt.org). Replaces the duplicate `processDownloadQueue`/`downloadThumb` logic that previously existed in both components. On success, writes raw path to `detailPageThumbs` store in-place, then invokes the registered `onReady(pageIdx, rawPath)` callback. Only one callback active at a time (last `setThumbReadyCallback` call wins — Detail registers on gallery open, Reader registers on gallery open, both clear on close/destroy). `resetPageThumbs(gid)` sets the active gid and drops all queued (not yet started) downloads; in-flight downloads for the old gid resolve but are discarded via gid mismatch check. `enqueuePageThumb` deduplicates against the in-flight set and queue.
+### navigateTo(page)
+- **Shape:** `(page: NavPage) => void`
+- **Used by:** `Sidebar.svelte`, `BottomTabBar.svelte`, `MobileTopBar.svelte`
+- **Notes:** Use for nav controls instead of writing `currentPage` directly. Closes the online detail panel first (a full-page detail hides page content, so a plain store write looked like a dead click).
 
 ## Detail stores (stores/detail.ts)
 
@@ -127,16 +157,6 @@
 - **Default:** `false`
 - **Used by:** `LocalPage.svelte` (writer: sets true), `GalleryGrid.svelte`, `SearchPage.svelte`, `FavoritesPage.svelte` (writers: set false), `GalleryDetail.svelte` (reader)
 - **Notes:** Set by the opener immediately before setting `detailGallery`. `true` means the gallery was opened from the local library — `GalleryDetail` goes fully offline (local pages from DB, no network calls, delete/edit/sync buttons). `false` means opened from home/search/favorites — normal remote path (fetch metadata + page thumbnails from ExHentai). Must be set before `detailGallery` so `GalleryDetail`'s `$effect` reads the correct value via `get()`.
-
-### detailPageThumbs
-- **Shape:** `Writable<{ gid: number; paths: Record<number, string> } | null>`
-- **Used by:** `GalleryDetail.svelte`, `GalleryReader.svelte`
-- **Notes:** Raw filesystem paths (not convertFileSrc'd) for page thumbnails. Shared between detail and reader so neither re-fetches the other's work. NOT wiped when detail closes due to reader opening.
-
-### detailBatchState
-- **Shape:** `Writable<{ gid, token, showkey, pagesPerBatch, totalPageCount, fetchedDetailPages: Set<number>, pageEntries: Record<number, GalleryPageEntry> } | null>`
-- **Used by:** `GalleryDetail.svelte`, `GalleryReader.svelte`
-- **Notes:** Shared batch-loading state. `fetchedDetailPages` and `pageEntries` are the SAME object references as the detail's local variables — mutated in-place by both sides. Scalar fields (`pagesPerBatch`, `showkey`, `totalPageCount`) updated via `detailBatchState.set({...bs, ...})`. `totalPageCount` is set once from the first batch HTML parse — never recalculated from loaded entries. **`totalPageCount` is write-authoritative only in `GalleryDetail.fetchBatch` — `GalleryReader.fetchStripBatch` must never write it.** Used to detect same-gallery re-open (gid match) and restore `totalPageCount` without re-fetching. NOT wiped when detail closes due to reader opening; wiped when both close (no reader open). Reset on new gallery open.
 
 ## UI stores (stores/ui.ts)
 
@@ -186,7 +206,7 @@
 - **Type:** `"light" | "dark"`
 - **Default:** `"light"`
 - **Used by:** `+page.svelte`, `Sidebar.svelte`, `SettingsPage.svelte`
-- **Notes:** Color theme. Loaded from config on mount. Synced to `data-theme` attribute on `<html>` via `$effect`. Persisted via `set_theme` IPC.
+- **Notes:** Color theme. Loaded from config on mount. Synced to `data-theme` attribute on `<html>` via `$effect`. Persisted via `set_theme` IPC. Also mirrored to `localStorage["yx-theme"]`: the store initialises from it and `app.html` applies it before first paint (no light→dark flash). Config value still wins once loaded.
 
 ## Search stores (stores/search.ts)
 

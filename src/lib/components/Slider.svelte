@@ -17,7 +17,7 @@
   }
 
   // Compute fill percentage for the track
-  let fillPct = $derived(((value - min) / (max - min)) * 100);
+  let fillPct = $derived(max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 100);
 </script>
 
 <div class="slider-wrap" class:disabled>
@@ -79,11 +79,6 @@
     transition: border-color 0.1s, box-shadow 0.1s;
   }
 
-  input[type="range"]:hover::-webkit-slider-thumb {
-    border-color: var(--accent-hover);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
-  }
-
   input[type="range"]:active::-webkit-slider-thumb {
     box-shadow: 0 0 0 4px var(--accent-subtle), 0 2px 8px rgba(0, 0, 0, 0.22);
   }
@@ -100,11 +95,6 @@
     transition: border-color 0.1s, box-shadow 0.1s;
   }
 
-  input[type="range"]:hover::-moz-range-thumb {
-    border-color: var(--accent-hover);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
-  }
-
   /* Firefox track (filled portion handled via background on input) */
   input[type="range"]::-moz-range-track {
     background: transparent;
@@ -115,5 +105,18 @@
   .disabled input[type="range"] {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    input[type="range"]:hover::-webkit-slider-thumb {
+      border-color: var(--accent-hover);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+    }
+    input[type="range"]:hover::-moz-range-thumb {
+      border-color: var(--accent-hover);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+    }
   }
 </style>

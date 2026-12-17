@@ -388,10 +388,6 @@
     transition: background 0.15s;
   }
 
-  .bar-btn:hover {
-    background: rgba(255, 255, 255, 0.16);
-  }
-
   .reader-title {
     flex: 1;
     font-size: 0.85rem;
@@ -551,13 +547,9 @@
     position: relative;
   }
 
-  .thumb-item:hover {
-    opacity: 0.75;
-  }
-
   .thumb-item.active {
     opacity: 1;
-    border-color: var(--accent, #8b5cf6);
+    border-color: var(--accent);
     transform: scale(1.08);
     z-index: 1;
   }
@@ -574,5 +566,16 @@
     height: 100%;
     background: rgba(255, 255, 255, 0.07);
     animation: skeleton-pulse 1.8s ease-in-out infinite;
+  }
+
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .bar-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .thumb-item:not(.active):hover {
+      opacity: 0.75;
+    }
   }
 </style>

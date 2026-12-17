@@ -10,7 +10,8 @@
     "watched": "关注",
     "history": "历史",
     "downloads": "本地库",
-    "settings": "设置"
+    "settings": "设置",
+    "library": "资料库"
   },
   "auth": {
     "title": "ExHentai 登录",
@@ -28,6 +29,7 @@
     "use_credentials": "改用浏览器登录"
   },
   "gallery": {
+    "refresh": "刷新",
     "count": "{count} 个画廊",
     "filtered": "已筛选",
     "no_match": "没有匹配筛选条件的画廊。",
@@ -90,7 +92,15 @@
     "previews": "预览",
     "download_queued": "已加入下载队列",
     "download_already_local": "已在本地库中",
-    "download_local": "已在库中"
+    "download_local": "已在库中",
+    "pages_failed": "无法加载页面列表。",
+    "open_page": "打开第 {page} 页",
+    "deleted_local": "已从本地库移除",
+    "n_pages": "{count} 页",
+    "read_progress": "已读到第 {page} 页，共 {total} 页",
+    "continue_page": "继续阅读 · 第 {page} 页",
+    "favorited": "已收藏",
+    "search_tag": "搜索此标签"
   },
   "reader": {
     "page_of": "{current} / {total}",
@@ -100,7 +110,19 @@
     "failed_page": "加载第 {page} 页失败",
     "retry": "重试",
     "prev": "上一页",
-    "next": "下一页"
+    "next": "下一页",
+    "rate_limited": "图片服务器繁忙，稍等片刻再加载下一页…",
+    "last_page": "已经是最后一页",
+    "ltr": "从左到右",
+    "rtl": "从右到左",
+    "direction_hint": "阅读方向",
+    "fit_screen": "适应屏幕",
+    "fit_width": "适应宽度",
+    "fit_hint": "页面适配",
+    "mode_hint": "切换翻页 / 滚动模式",
+    "fullscreen": "全屏",
+    "page_alt": "第 {page} 页",
+    "page_previews": "页面预览"
   },
   "settings": {
     "title": "设置",
@@ -152,7 +174,39 @@
     "clear_cache_hint": "删除所有缓存的缩略图和图片。需要时会重新下载。",
     "clear_cache_confirm": "确定吗？这将删除所有缓存图片。",
     "clearing_cache": "清除中...",
-    "cache_cleared": "缓存已清除 — 释放了 {size}"
+    "cache_cleared": "缓存已清除 — 释放了 {size}",
+    "restart_to_apply": "文件夹已保存。重启应用后生效。",
+    "restart_now": "立即重启",
+    "account_desc": "你的 ExHentai 登录。",
+    "signed_in": "已登录",
+    "not_signed_in": "未登录",
+    "signed_in_hint": "会话 Cookie 只保存在这台设备上。",
+    "sign_in_again": "重新登录",
+    "theme_desc": "应用的外观。",
+    "layout_pinned": "布局已固定为预设。",
+    "preference_desc": "语言和常规行为。",
+    "storage_desc": "缓存文件夹和上限。上限会在下次启动时生效。",
+    "read_cache_max": "页面缓存上限",
+    "read_cache_hint": "把原图页面保存在磁盘上，重读时立即显示。",
+    "read_cache_usage": "已用 {used} / {max} · {files} 个文件",
+    "thumb_cache_max": "缩略图缓存上限",
+    "thumb_cache_hint": "封面和页面预览。超过上限时在启动时删除最旧的。",
+    "gallery_retention": "未打开的图库保留",
+    "gallery_retention_hint": "只在列表中滑过的图库会从本地数据库删除。读过或收藏的会保留。",
+    "history_retention": "阅读历史保留",
+    "history_retention_hint": "较早的阅读历史在关闭应用时删除。搜索历史不会自动删除。",
+    "keep_forever": "永久",
+    "n_days": "{n} 天",
+    "one_year": "1 年",
+    "danger_zone": "危险操作",
+    "clear_read_cache": "清除页面缓存",
+    "clear_read_cache_hint": "删除为重读保存的原图页面。",
+    "clear_read_cache_confirm": "删除所有缓存的原图页面？阅读时会重新下载。",
+    "read_cache_cleared": "页面缓存已清除，释放 {size}",
+    "soon": "即将推出",
+    "network_desc": "代理支持即将推出。",
+    "downloads_desc": "下载的图库保存位置。",
+    "library_folder_hint": "下载的图库保存在这里。更改后需要重启。"
   },
   "downloads_page": {
     "title": "下载",
@@ -163,7 +217,12 @@
   "history_page": {
     "title": "历史",
     "empty": "暂无阅读历史。",
-    "pages_read": "已读 {count} 页"
+    "pages_read": "已读 {count} 页",
+    "today": "今天",
+    "yesterday": "昨天",
+    "unknown_gallery": "图库 #{gid}",
+    "finished": "已读完",
+    "load_more": "加载更多"
   },
   "favorites_page": {
     "title": "收藏",
@@ -275,5 +334,8 @@
     "resume": "继续",
     "cancel": "取消",
     "cancel_confirm": "取消所有下载？"
+  },
+  "placeholder": {
+    "search_instead": "改为搜索图库"
   }
 }

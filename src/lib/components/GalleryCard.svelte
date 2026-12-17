@@ -1,11 +1,9 @@
 <script lang="ts">
-  import type { Gallery, Tag } from "$lib/api/galleries";
+  import type { Gallery } from "$lib/api/galleries";
   import type { ReadProgress } from "$lib/api/reader";
   import { t } from "$lib/i18n";
   import { thumbSrc } from "$lib/utils/thumb";
   import { categoryColor } from "$lib/utils/category";
-  import { currentPage } from "$lib/stores/navigation";
-  import { searchResults, searchIncludeTags } from "$lib/stores/search";
 
   let {
     gallery,
@@ -13,6 +11,8 @@
     onOpen,
     overrideImgSrc,
     noTagNav = false,
+    deferOffscreen = false,
+    compact = false,
   }: {
     gallery: Gallery;
     progress?: ReadProgress | null;
@@ -21,29 +21,25 @@
     overrideImgSrc?: string;
     /** Disable tag-click navigation (e.g. local library context). */
     noTagNav?: boolean;
+    /** Skip rendering work while off-screen (content-visibility). Only for
+     *  NON-virtualized grids; inside VirtualGrid it causes rows to jump. */
+    deferOffscreen?: boolean;
+    /** Kept for callers; the card has one size (see utils/layout cardRowHeight). */
+    compact?: boolean;
   } = $props();
 
-  function handleTagClick(e: MouseEvent, tag: Tag) {
-    if (noTagNav) return;
-    e.stopPropagation();
-    if (!$searchIncludeTags.some(t => t.namespace === tag.namespace && t.name === tag.name)) {
-      $searchIncludeTags = [...$searchIncludeTags, { namespace: tag.namespace, name: tag.name }];
-    }
-    $searchResults = [];
-    $currentPage = "search";
-  }
 
   let imgSrc = $derived(overrideImgSrc ?? thumbSrc(gallery.thumb_path, gallery.thumb_url));
   let catColor = $derived(categoryColor(gallery.category));
-  let stars = $derived("★".repeat(Math.round(gallery.rating)));
-  let langTag = $derived(gallery.tags.find(t => t.namespace === "language")?.name ?? null);
-
-  let tagPills = $derived(
-    gallery.tags
-      .filter(t => t.namespace !== "language")
-      .slice(0, 5)
+  let langTag = $derived(
+    gallery.tags.find(t => t.namespace === "language" && t.name !== "translated" && t.name !== "rewrite")?.name ?? null
   );
-  let hasMoreTags = $derived(gallery.tags.filter(t => t.namespace !== "language").length > 5);
+  let progressPct = $derived(
+    progress && !progress.is_completed && progress.last_page_read > 0 && gallery.file_count > 0
+      ? Math.min(100, ((progress.last_page_read + 1) / gallery.file_count) * 100)
+      : 0
+  );
+
   let imgLoaded = $state(false);
   let imgRetries = $state(0);
   let retrySuffix = $state("");
@@ -71,6 +67,13 @@
     imgLoaded = true;
   }
 
+  // When a card is re-created while scrolling, the image is usually already in the
+  // webview's memory cache and complete before onload is attached. Mark it loaded
+  // immediately so it doesn't flash the skeleton and fade in again.
+  function markIfComplete(node: HTMLImageElement) {
+    if (node.complete && node.naturalWidth > 0) imgLoaded = true;
+  }
+
   function handleImgError() {
     if (imgRetries < MAX_RETRIES && imgSrc) {
       imgRetries++;
@@ -84,90 +87,103 @@
 
 <div
   class="gallery-card"
+  class:defer-offscreen={deferOffscreen}
   onclick={handleClick}
   role="button"
   tabindex="0"
   onkeydown={(e) => { if (e.key === 'Enter') handleClick(); }}
 >
-  <div class="thumb-container">
+  <div class="cover">
     <div class="thumb-skeleton" class:hidden={imgLoaded}></div>
     {#if displaySrc}
-      <img src={displaySrc} alt={gallery.title} loading="lazy" class:loaded={imgLoaded} onload={handleImgLoad} onerror={handleImgError} />
+      <img src={displaySrc} alt="" decoding="async" draggable="false" class:loaded={imgLoaded} use:markIfComplete onload={handleImgLoad} onerror={handleImgError} />
     {/if}
-    <div class="thumb-overlay">
-      <span class="category-pill" style="--cat-color:{catColor}">{gallery.category}</span>
-      {#if progress?.is_completed}
-        <span class="completed-badge">{$t("gallery.done")}</span>
-      {/if}
-    </div>
+    {#if progress?.is_completed}
+      <span class="badge" title={$t("gallery.done")}>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        {$t("gallery.done")}
+      </span>
+    {/if}
+    {#if progressPct > 0}
+      <div class="read-progress" title="{(progress?.last_page_read ?? 0) + 1} / {gallery.file_count}">
+        <div style="width:{progressPct}%"></div>
+      </div>
+    {/if}
   </div>
   <div class="info">
     <h3 class="title" title={gallery.title}>{gallery.title}</h3>
-    <div class="meta-row">
-      <span class="rating" title="{gallery.rating.toFixed(1)}">{stars}</span>
-      <div class="meta-right">
-        {#if langTag}
-          <span class="lang-badge">{langTag.slice(0, 2).toUpperCase()}</span>
-        {/if}
-        <span class="pages">{gallery.file_count}p</span>
-      </div>
+    <div class="meta">
+      <span class="cat" style="--cat:{catColor}">{gallery.category}</span>
+      <span class="sep">·</span>
+      <span class="num">{gallery.file_count}p</span>
+      {#if gallery.rating > 0}
+        <span class="sep">·</span>
+        <span class="num rating">★ {gallery.rating.toFixed(1)}</span>
+      {/if}
+      {#if langTag}
+        <span class="lang">{langTag.slice(0, 2).toUpperCase()}</span>
+      {/if}
     </div>
-    {#if tagPills.length > 0}
-      <div class="tag-row">
-        {#each tagPills as tag}
-          <button class="tag-pill" onclick={(e) => handleTagClick(e, tag)} title="{tag.namespace}:{tag.name}">{tag.name}</button>
-        {/each}
-        {#if hasMoreTags}
-          <span class="tag-more">+{gallery.tags.filter(t => t.namespace !== "language").length - 5}</span>
-        {/if}
-      </div>
-    {/if}
   </div>
 </div>
 
 <style>
+  /* Poster-first card: no box around it. The cover is the card; the text
+     below is plain. Heights MUST match utils/layout.ts cardRowHeight:
+     cover (3:4 of the column width) + 68px info. */
   .gallery-card {
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-    background: var(--card-bg);
-    cursor: pointer;
     display: flex;
     flex-direction: column;
-    contain: layout style paint;
+    height: 100%;
+    cursor: pointer;
+    contain: layout style;
+    border-radius: var(--radius-md);
+    -webkit-user-select: none;
+    user-select: none;
+    outline-offset: 3px;
+  }
+
+  .gallery-card.defer-offscreen {
     content-visibility: auto;
-    contain-intrinsic-size: auto 300px;
-    border: 1px solid var(--card-border);
-    box-shadow: var(--shadow-sm);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    contain-intrinsic-size: auto 320px;
   }
 
-  .gallery-card:hover {
-    border-color: var(--card-border-hover);
-    box-shadow: var(--shadow-md);
-  }
-
-  .thumb-container {
+  .cover {
     position: relative;
     width: 100%;
     aspect-ratio: 3 / 4;
+    flex: none;
     overflow: hidden;
+    border-radius: var(--radius-md);
     background: var(--bg-tertiary);
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
   }
 
-  .thumb-container img {
+  /* A hairline inside the cover keeps pale covers from melting into the page. */
+  .cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+    pointer-events: none;
+  }
+  :global(:root[data-theme="dark"]) .cover::after {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  }
+
+  .cover img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
     opacity: 0;
     transition: opacity 0.2s ease;
-    position: absolute;
-    inset: 0;
   }
-
-  .thumb-container img.loaded {
-    opacity: 1;
-  }
+  .cover img.loaded { opacity: 1; }
 
   .thumb-skeleton {
     width: 100%;
@@ -175,157 +191,111 @@
     background: var(--bg-tertiary);
     animation: skeleton-pulse 1.8s ease-in-out infinite;
   }
-
-  .thumb-skeleton.hidden {
-    animation: none;
-    opacity: 0;
-  }
-
+  .thumb-skeleton.hidden { animation: none; opacity: 0; }
   @keyframes skeleton-pulse {
-    0%, 100% { opacity: 0.3; }
-    50% { opacity: 0.5; }
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
   }
 
-  .thumb-overlay {
+  .badge {
     position: absolute;
-    top: 0;
+    top: 6px;
+    right: 6px;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.62);
+  }
+
+  .read-progress {
+    position: absolute;
     left: 0;
     right: 0;
-    padding: 6px 8px;
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    pointer-events: none;
+    bottom: 0;
+    height: 3px;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 1;
   }
-
-  .category-pill {
-    font-size: 0.6rem;
-    font-weight: 700;
-    color: #fff;
-    padding: 3px 8px;
-    border-radius: 6px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    background: var(--cat-color);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 50%;
-  }
-
-  .completed-badge {
-    font-size: 0.58rem;
-    font-weight: 700;
-    color: #fff;
-    background: var(--green);
-    padding: 3px 8px;
-    border-radius: 6px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+  .read-progress > div {
+    height: 100%;
+    background: var(--accent);
   }
 
   .info {
-    padding: 0.75rem 0.85rem 0.75rem;
+    height: 68px;
+    flex: none;
+    padding: 8px 2px 0;
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
-    flex: none;
-    height: 8.5rem;
+    gap: 4px;
     overflow: hidden;
   }
 
   .title {
-    font-size: 0.875rem;
-    font-weight: 700;
     margin: 0;
-    line-height: 1.4;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
     color: var(--text-primary);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    overflow-wrap: anywhere;
   }
 
-  .meta-row {
+  .meta {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.35rem;
+    gap: 5px;
     min-width: 0;
-  }
-
-  .rating {
-    color: var(--yellow);
-    font-size: 0.75rem;
+    font-size: 11.5px;
+    line-height: 16px;
+    color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
-    letter-spacing: 0.5px;
   }
-
-  .meta-right {
-    display: flex;
+  .cat {
+    display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 5px;
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-secondary);
+  }
+  .cat::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
     flex-shrink: 0;
+    background: var(--cat);
   }
-
-  .lang-badge {
-    font-size: 0.68rem;
+  .sep { opacity: 0.6; }
+  .num { font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .rating { color: var(--text-secondary); }
+  .lang {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 10px;
     font-weight: 600;
-    color: var(--text-secondary);
-    background: var(--bg-tertiary);
-    padding: 2px 8px;
-    border-radius: 6px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    letter-spacing: 0.02em;
   }
 
-  .pages {
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
+  @media (hover: hover) {
+    .gallery-card:hover .cover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-card-hover);
+    }
   }
-
-  .tag-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    overflow: hidden;
-    max-height: 2.5rem;
-    margin-top: auto;
-  }
-
-  .tag-pill {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-    background: var(--bg-tertiary);
-    padding: 2px 8px;
-    border-radius: 6px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 120px;
-    border: none;
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-  }
-
-  .tag-pill:hover {
-    background: var(--accent-subtle);
-    color: var(--accent);
-  }
-
-  .tag-more {
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    padding: 2px 4px;
-    font-weight: 500;
+  .gallery-card:active .cover {
+    transform: scale(0.985);
   }
 </style>

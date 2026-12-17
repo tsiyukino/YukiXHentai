@@ -81,3 +81,19 @@ export const searchSortActive = writable<boolean>(false);
 
 /** Final sorted+filtered snapshot rendered when searchSortActive is true. */
 export const searchSortedGalleries = writable<Gallery[]>([]);
+
+/**
+ * Set to true to make the Search page run a search with the current
+ * `searchQuery` + include/exclude tags as soon as it is shown (used by tag
+ * chips and "Search similar" elsewhere in the app).
+ */
+export const searchRunPending = writable<boolean>(false);
+
+/** Start a search for `query` + `includeTags` from anywhere in the app. */
+export function requestSearch(query: string, includeTags: TagSuggestion[]): void {
+  searchQuery.set(query);
+  searchIncludeTags.set(includeTags);
+  searchExcludeTags.set([]);
+  searchResults.set([]);
+  searchRunPending.set(true);
+}

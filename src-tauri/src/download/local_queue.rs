@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::config::AppConfig;
 use crate::db::library::LibraryDbState;
-use crate::http::{self, RateLimiter};
+use crate::http::{self, RateLimiter, SharedClient};
 use crate::models::{DownloadQueueStatus, Gallery, Tag};
 
 /// A pending download job for a full gallery.
@@ -43,7 +43,7 @@ pub struct LocalDownloadQueue {
 impl LocalDownloadQueue {
     pub fn new(
         app: AppHandle,
-        client: Client,
+        client: Arc<SharedClient>,
         rate_limiter: Arc<RateLimiter>,
         lib_db: Arc<LibraryDbState>,
         data_local_dir: PathBuf,
@@ -143,7 +143,7 @@ struct LocalDownloadProgressEvent {
 /// Background worker: polls the queue and processes one gallery at a time.
 async fn queue_worker(
     app: AppHandle,
-    client: Client,
+    shared_client: Arc<SharedClient>,
     rate_limiter: Arc<RateLimiter>,
     lib_db: Arc<LibraryDbState>,
     data_local_dir: PathBuf,
@@ -191,6 +191,8 @@ async fn queue_worker(
             s.total_pages = None;
         }
 
+        // Resolve the client per job so a login after startup takes effect.
+        let client = shared_client.get_or_anonymous();
         let success = download_gallery(
             &app,
             &client,
@@ -250,7 +252,7 @@ async fn download_gallery(
     gid: i64,
     token: &str,
 ) -> bool {
-    tracing::info!("[local_queue] Starting download for gid={}", gid);
+    tracing::debug!("[local_queue] Starting download for gid={}", gid);
 
     // Step 1: Fetch gallery metadata via gdata API.
     let meta = match http::api::api_gallery_metadata(client, &[(gid, token.to_string())]).await {
@@ -276,7 +278,7 @@ async fn download_gallery(
         s.total_pages = Some(total_pages);
     }
 
-    tracing::info!(
+    tracing::debug!(
         "[local_queue] gid={} title={:?} pages={}",
         gid, title, total_pages
     );
@@ -289,7 +291,7 @@ async fn download_gallery(
 
     loop {
         if cancelled.load(Ordering::Relaxed) {
-            tracing::info!("[local_queue] Cancelled during page fetch for gid={}", gid);
+            tracing::debug!("[local_queue] Cancelled during page fetch for gid={}", gid);
             return false;
         }
         while paused.load(Ordering::Relaxed) {
@@ -336,7 +338,7 @@ async fn download_gallery(
 
     for (page_index, page_url) in all_page_urls.iter().enumerate() {
         if cancelled.load(Ordering::Relaxed) {
-            tracing::info!("[local_queue] Cancelled during image download for gid={}", gid);
+            tracing::debug!("[local_queue] Cancelled during image download for gid={}", gid);
             let _ = app.emit(
                 "local-download-progress",
                 LocalDownloadProgressEvent {

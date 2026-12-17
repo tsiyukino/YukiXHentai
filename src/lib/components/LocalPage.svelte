@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmDialog } from "$lib/stores/dialog";
   import { onMount, onDestroy } from "svelte";
   import { t } from "$lib/i18n";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -106,7 +107,7 @@
     try {
       const res = await getLocalGalleries(0, LIMIT);
       galleries = res.galleries as Gallery[];
-      totalCount = res.totalCount;
+      totalCount = res.total_count;
       hasMore = galleries.length < totalCount;
       offset = galleries.length;
     } catch (err) {
@@ -123,7 +124,7 @@
       const res = await getLocalGalleries(offset, LIMIT);
       const newGalleries = res.galleries as Gallery[];
       galleries = [...galleries, ...newGalleries];
-      totalCount = res.totalCount;
+      totalCount = res.total_count;
       offset += newGalleries.length;
       hasMore = galleries.length < totalCount;
     } catch (err) {
@@ -227,7 +228,7 @@
   }
 
   async function handleBannerCancel() {
-    if (!confirm($t("download_banner.cancel_confirm"))) return;
+    if (!(await confirmDialog({ title: $t("download_banner.cancel_confirm"), danger: true }))) return;
     try {
       await cancelDownloadQueue();
       await pollStatus();
@@ -361,7 +362,7 @@
     {:else}
       <div class="gallery-list">
         {#each filtered() as gallery (gallery.gid)}
-          <GalleryListItem {gallery} onOpen={openDetail} />
+          <GalleryListItem {gallery} onOpen={openDetail} deferOffscreen={true} />
         {/each}
       </div>
     {/if}
@@ -501,11 +502,6 @@
     flex-shrink: 0;
   }
 
-  .icon-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .icon-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
@@ -546,11 +542,6 @@
     cursor: pointer;
     text-align: left;
     transition: background 0.1s, color 0.1s;
-  }
-
-  .dropdown-item:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .dropdown-divider {
@@ -629,19 +620,10 @@
     transition: background 0.1s, color 0.1s;
   }
 
-  .banner-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
   .banner-btn.danger {
     color: var(--red);
     border-color: var(--danger-border);
     background: var(--danger-bg);
-  }
-
-  .banner-btn.danger:hover {
-    opacity: 0.85;
   }
 
   /* ── Content ─────────────────────────────────────── */
@@ -697,8 +679,6 @@
     cursor: pointer;
   }
 
-  .retry-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-
   /* ── Gallery grid / list ─────────────────────────── */
 
   .gallery-grid {
@@ -730,11 +710,6 @@
     font-size: 0.8rem;
     cursor: pointer;
     transition: background 0.12s, color 0.12s;
-  }
-
-  .load-more-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .load-more-btn:disabled {
@@ -795,8 +770,6 @@
     transition: color 0.15s, background 0.15s;
   }
 
-  .close-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
-
   .dialog-label {
     font-size: 0.75rem;
     font-weight: 500;
@@ -842,8 +815,6 @@
     transition: background 0.15s;
   }
 
-  .btn-primary:hover { background: var(--accent-hover); }
-
   .btn-secondary {
     padding: 6px 14px;
     border-radius: var(--radius-sm);
@@ -856,5 +827,39 @@
     transition: background 0.15s, color 0.15s;
   }
 
-  .btn-secondary:hover { background: var(--bg-hover); color: var(--text-primary); }
+  /* Hover styles only where a real pointer can hover: on touch screens a
+     tap would otherwise leave the element stuck in its hover style. */
+  @media (hover: hover) {
+    .icon-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .dropdown-item:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .banner-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .banner-btn.danger:hover {
+      opacity: 0.85;
+    }
+    .retry-btn:hover {
+   background: var(--bg-hover); color: var(--text-primary); 
+    }
+    .load-more-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .close-btn:hover {
+   color: var(--text-primary); background: var(--bg-hover); 
+    }
+    .btn-primary:hover {
+   background: var(--accent-hover); 
+    }
+    .btn-secondary:hover {
+   background: var(--bg-hover); color: var(--text-primary); 
+    }
+  }
 </style>
