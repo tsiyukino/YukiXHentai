@@ -143,7 +143,16 @@
 ### navigateTo(page)
 - **Shape:** `(page: NavPage) => void`
 - **Used by:** `Sidebar.svelte`, `BottomTabBar.svelte`, `MobileTopBar.svelte`
-- **Notes:** Use for nav controls instead of writing `currentPage` directly. Closes the online detail panel first (a full-page detail hides page content, so a plain store write looked like a dead click).
+- **Notes:** Use for nav controls instead of writing `currentPage` directly. Closes the online detail panel first (a full-page detail hides page content, so a plain store write looked like a dead click). Pushes the page being left onto a page history (max 30).
+
+### navigateBack()
+- **Shape:** `() => boolean`
+- **Used by:** `+page.svelte` (Back)
+- **Notes:** Returns to the previous page from the history `navigateTo` keeps; returns false when there is none. Closes the online detail panel like `navigateTo`.
+
+### Back gesture (`+page.svelte`)
+- Mouse back button, Alt+← (Cmd+[ on macOS): if a layer is open (reader, online or local gallery page, or any `aria-modal="true"` dialog) it dispatches a synthetic Escape on `window`, so each layer closes exactly as Esc closes it; otherwise it calls `navigateBack()`. Ignored while typing in a field.
+- Ctrl+, (Cmd+, on macOS) opens Settings (not while the reader is open).
 
 ## Detail stores (stores/detail.ts)
 
