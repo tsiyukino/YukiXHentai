@@ -101,7 +101,7 @@
     </div>
   </div>
   <div class="right">
-    <span class="category-pill" style="background:{catColor}">{gallery.category}</span>
+    <span class="category-pill" style="--cat:{catColor}">{gallery.category}</span>
     {#if langTag}
       <span class="lang-badge">{langTag.slice(0, 2).toUpperCase()}</span>
     {/if}
@@ -240,14 +240,20 @@
   }
 
   .category-pill {
-    font-size: 0.6rem;
-    font-weight: 700;
-    color: #fff;
-    padding: 3px 8px;
-    border-radius: 6px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
     white-space: nowrap;
+  }
+  .category-pill::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--cat);
   }
 
   .lang-badge {
@@ -267,13 +273,11 @@
   }
 
   .done-badge {
-    font-size: 0.58rem;
-    font-weight: 700;
-    color: #fff;
-    background: var(--green);
-    padding: 3px 8px;
-    border-radius: 6px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--green);
+    background: var(--success-bg);
+    padding: 2px 6px;
+    border-radius: 4px;
   }
 </style>

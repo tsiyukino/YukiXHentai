@@ -549,7 +549,7 @@
 
   .thumb-item.active {
     opacity: 1;
-    border-color: var(--accent, #8b5cf6);
+    border-color: var(--accent);
     transform: scale(1.08);
     z-index: 1;
   }

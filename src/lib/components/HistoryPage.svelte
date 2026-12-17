@@ -249,12 +249,10 @@
 
   .day {
     flex-shrink: 0;
-    margin: 14px 2px 4px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-muted);
+    margin: 18px 2px 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
   }
 
   .row {
@@ -264,9 +262,9 @@
     gap: 14px;
     width: 100%;
     padding: 8px 14px 8px 8px;
-    border: 1px solid var(--card-border);
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
-    background: var(--card-bg);
+    background: transparent;
     color: inherit;
     font: inherit;
     text-align: left;
@@ -314,11 +312,17 @@
     color: var(--text-muted);
   }
   .cat {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--cat);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-secondary);
+  }
+  .cat::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--cat);
   }
   .progress {
     height: 3px;
@@ -371,7 +375,6 @@
 
   @media (hover: hover) {
     .row:not(:disabled):hover {
-      border-color: var(--card-border-hover);
       background: var(--bg-hover);
     }
     .load-more:hover { color: var(--text-primary); }

@@ -318,7 +318,6 @@
           <div class="row-text">
             <span class="row-label">
               {$isLoggedIn ? $t("settings.signed_in") : $t("settings.not_signed_in")}
-              {#if $isLoggedIn}<span class="status-pill">{$t("auth.connected")}</span>{/if}
             </span>
             <span class="row-hint">{$isLoggedIn ? $t("settings.signed_in_hint") : $t("auth.credentials_hint")}</span>
           </div>
@@ -483,7 +482,7 @@
       <div class="group">
         <div class="row stack">
           <div class="row-text">
-            <span class="row-label">{$t("settings.read_cache_max")} <span class="value-chip">{formatMb(readCacheMaxMb)}</span></span>
+            <span class="row-label">{$t("settings.read_cache_max")} <span class="value">{formatMb(readCacheMaxMb)}</span></span>
             <span class="row-hint">{$t("settings.read_cache_hint")}</span>
           </div>
           <Slider min={128} max={4096} step={64} bind:value={readCacheMaxMb} onChange={(v) => { readCacheMaxMb = v; saveLater("read", () => setReadCacheMaxMb(v)); }} />
@@ -497,7 +496,7 @@
         </div>
         <div class="row stack">
           <div class="row-text">
-            <span class="row-label">{$t("settings.thumb_cache_max")} <span class="value-chip">{formatMb(thumbCacheMaxMb)}</span></span>
+            <span class="row-label">{$t("settings.thumb_cache_max")} <span class="value">{formatMb(thumbCacheMaxMb)}</span></span>
             <span class="row-hint">{$t("settings.thumb_cache_hint")}</span>
           </div>
           <Slider min={128} max={8192} step={128} bind:value={thumbCacheMaxMb} onChange={(v) => { thumbCacheMaxMb = v; saveLater("thumb", () => setThumbCacheMaxMb(v)); }} />
@@ -665,9 +664,10 @@
   }
   .settings-nav-item svg { flex-shrink: 0; opacity: 0.85; }
   .settings-nav-item.active {
-    background: var(--accent-subtle);
-    color: var(--accent-strong-text);
+    background: var(--bg-active);
+    color: var(--text-primary);
   }
+  .settings-nav-item.active svg { color: var(--accent); opacity: 1; }
 
   /* ── Content ────────────────────────────────────────── */
   .settings-content {
@@ -718,12 +718,10 @@
   .group.disabled { opacity: 0.6; }
   .group.danger { border-color: var(--danger-border); }
   .group-title {
-    margin: 22px 2px 8px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-muted);
+    margin: 26px 2px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
   }
   .danger-title { color: var(--red); }
 
@@ -762,19 +760,20 @@
     color: var(--text-muted);
   }
 
-  .value-chip,
-  .status-pill,
-  .soon {
-    padding: 1px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    background: var(--accent-subtle);
-    color: var(--accent-strong-text);
+  .value {
+    margin-left: auto;
+    font-weight: 500;
+    color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
-  .status-pill { background: var(--success-bg); color: var(--green); }
-  .soon { font-size: 10.5px; letter-spacing: 0.02em; }
+  .soon {
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+    background: var(--bg-tertiary);
+  }
 
   /* ── Account ────────────────────────────────────────── */
   .account-card {
@@ -794,8 +793,8 @@
     color: var(--text-muted);
   }
   .avatar.on {
-    background: linear-gradient(135deg, var(--accent), #c026d3);
-    color: #fff;
+    background: var(--accent-subtle);
+    color: var(--accent-strong-text);
   }
   .cookie-form {
     display: grid;
@@ -958,10 +957,10 @@
   .usage-fill {
     height: 100%;
     border-radius: 999px;
-    background: linear-gradient(90deg, var(--accent), #c026d3);
+    background: var(--accent);
     transition: width 0.4s var(--ease-out);
   }
-  .usage-fill.high { background: linear-gradient(90deg, var(--yellow), var(--red)); }
+  .usage-fill.high { background: var(--yellow); }
   .usage-label { font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
   /* ── Colour scheme picker ───────────────────────────── */
@@ -1009,7 +1008,7 @@
   .sp-main span { border-radius: 4px; }
   .scheme-preview.light .sp-main span { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
   .scheme-preview.dark .sp-main span { background: #1a1a22; }
-  .sp-main span:first-child { background: #8b5cf6 !important; opacity: 0.85; }
+  .sp-main span:first-child { background: #e5527a !important; }
 
   /* ── About ──────────────────────────────────────────── */
   .group.about {
@@ -1027,8 +1026,7 @@
     font-size: 26px;
     font-weight: 800;
     color: #fff;
-    background: linear-gradient(135deg, var(--accent), #c026d3);
-    box-shadow: var(--shadow-md);
+    background: var(--accent);
   }
   .about-name { font-size: 16px; font-weight: 700; }
 

@@ -25,8 +25,9 @@
   import GalleryListItem from "./GalleryListItem.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
-  import { cardRowHeight, cardRowHeightCompact, LIST_ROW_HEIGHT } from "$lib/utils/layout";
+  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
   import { deviceClass } from "$lib/stores/ui";
+  import { categoryColor } from "$lib/utils/category";
   import TagInputAutocomplete from "./TagInputAutocomplete.svelte";
 
   // ── Category definitions ─────────────────────────────────────────────
@@ -610,6 +611,8 @@
           <button
             class="cat-chip"
             class:off={!isCategoryEnabled(cat.bit)}
+            style="--cat:{categoryColor(cat.name)}"
+            aria-pressed={isCategoryEnabled(cat.bit)}
             onclick={() => toggleCategory(cat.bit)}
           >
             {cat.name}
@@ -742,6 +745,8 @@
               <button
                 class="cat-chip"
                 class:off={!isCategoryEnabled(cat.bit)}
+                style="--cat:{categoryColor(cat.name)}"
+                aria-pressed={isCategoryEnabled(cat.bit)}
                 onclick={() => toggleCategory(cat.bit)}
               >
                 {cat.name}
@@ -1095,9 +1100,9 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$searchSortActive ? $searchSortedGalleries : filteredResults}
-        rowHeight={$deviceClass === "phone" ? cardRowHeightCompact : cardRowHeight}
+        rowHeight={cardRowHeight}
         columnMinWidth={$deviceClass === "phone" ? 140 : $cardSize}
-        gap={$deviceClass === "phone" ? 10 : 16}
+        gap={$deviceClass === "phone" ? 12 : 20}
         padX={$deviceClass === "phone" ? 12 : 32}
         padY={$deviceClass === "phone" ? 14 : 32}
         buffer={8}
@@ -1110,7 +1115,6 @@
             {gallery}
             progress={progressMap.get(gallery.gid) ?? null}
             onOpen={handleOpenGallery}
-            compact={$deviceClass === "phone"}
           />
         {/snippet}
         {#snippet footer()}
@@ -1328,22 +1332,40 @@
   }
 
   .cat-chip {
-    padding: 4px 10px;
-    border-radius: 20px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px 0 8px;
+    border-radius: 5px;
     border: 1px solid var(--border-strong);
-    background: var(--accent-subtle);
-    color: var(--accent);
-    font-size: 0.72rem;
-    font-weight: 600;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 0.1s, color 0.1s, border-color 0.1s;
+    transition: background 0.1s, color 0.1s, border-color 0.1s, opacity 0.1s;
+  }
+  .cat-chip::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--cat);
   }
 
+  /* Excluded category: hollow swatch, struck-through label. */
   .cat-chip.off {
     background: transparent;
     color: var(--text-muted);
     border-color: var(--border);
-    opacity: 0.45;
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  }
+  .cat-chip.off::before {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--cat);
+    opacity: 0.6;
   }
 
   /* ── Advanced options ─────────────────────────────────────── */
@@ -2013,11 +2035,11 @@
       color: var(--text-primary);
     }
     .cat-chip:hover {
-      border-color: var(--accent);
+      border-color: var(--card-border-hover);
     }
     .cat-chip.off:hover {
       border-color: var(--border-strong);
-      opacity: 0.7;
+      color: var(--text-secondary);
     }
     .advanced-toggle:hover {
       color: var(--text-primary);

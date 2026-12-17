@@ -177,7 +177,7 @@
       <div class="fav-grid" class:compact={$deviceClass === "phone"} style="--card-min: {$deviceClass === "phone" ? 140 : $cardSize}px">
         {#each galleries as gallery (gallery.gid)}
           <div class="gallery-row" data-gid={gallery.gid}>
-            <GalleryCard {gallery} onOpen={openDetail} deferOffscreen compact={$deviceClass === "phone"} />
+            <GalleryCard {gallery} onOpen={openDetail} deferOffscreen />
           </div>
         {/each}
       </div>
@@ -308,11 +308,11 @@
   .fav-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
-    gap: 16px;
+    gap: 20px;
     padding: 24px 32px 8px;
   }
   .fav-grid.compact {
-    gap: 10px;
+    gap: 12px;
     padding: 14px 12px 8px;
   }
   .gallery-row { min-width: 0; }

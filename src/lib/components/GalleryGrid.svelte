@@ -32,7 +32,7 @@
   import FilterPanel from "./FilterPanel.svelte";
   import VirtualGrid from "./VirtualGrid.svelte";
   import VirtualList from "./VirtualList.svelte";
-  import { cardRowHeight, cardRowHeightCompact, LIST_ROW_HEIGHT } from "$lib/utils/layout";
+  import { cardRowHeight, LIST_ROW_HEIGHT } from "$lib/utils/layout";
 
   const PAGE_SIZE = 25;
   // Scroll offset handed to the virtual list when it mounts (restored on return to Home,
@@ -783,9 +783,9 @@
     {#if $viewMode === "cards"}
       <VirtualGrid
         items={$sortActive ? $sortedGalleries : filteredGalleries}
-        rowHeight={$deviceClass === "phone" ? cardRowHeightCompact : cardRowHeight}
+        rowHeight={cardRowHeight}
         columnMinWidth={$deviceClass === "phone" ? 140 : $cardSize}
-        gap={$deviceClass === "phone" ? 10 : 16}
+        gap={$deviceClass === "phone" ? 12 : 20}
         padX={$deviceClass === "phone" ? 12 : 32}
         padY={$deviceClass === "phone" ? 14 : 32}
         buffer={8}
@@ -800,7 +800,6 @@
             {gallery}
             progress={progressMap.get(gallery.gid) ?? null}
             onOpen={handleOpenGallery}
-            compact={$deviceClass === "phone"}
           />
         {/snippet}
         {#snippet footer()}
@@ -892,10 +891,8 @@
     font-weight: 600;
     background: var(--accent);
     color: #fff;
-    padding: 3px 10px;
-    border-radius: 20px;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 4px;
   }
 
   .tool-btn {
@@ -1147,10 +1144,8 @@
 
   .sidebar-header h3 {
     margin: 0;
-    font-size: 0.85rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 14px;
+    font-weight: 600;
     color: var(--text-primary);
   }
 

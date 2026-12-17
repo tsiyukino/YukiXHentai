@@ -471,10 +471,7 @@
             </div>
             <div class="stats">
               <span class="stat rating"><StarRating value={gallery.rating} size={13} /> <b>{gallery.rating.toFixed(1)}</b></span>
-              <span class="stat">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
-                {$t("detail.n_pages", { count: gallery.file_count })}
-              </span>
+              <span class="stat">{$t("detail.n_pages", { count: gallery.file_count })}</span>
               {#if gallery.file_size}
                 <span class="stat">{(gallery.file_size / 1024 / 1024).toFixed(1)} MB</span>
               {:else if loadingMetadata}
@@ -758,8 +755,8 @@
     z-index: -1;
     background-size: cover;
     background-position: center 30%;
-    filter: blur(42px) saturate(1.4);
-    opacity: 0.32;
+    filter: blur(48px) saturate(1.2);
+    opacity: 0.28;
     transform: scale(1.1);
     -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
     mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
@@ -829,16 +826,19 @@
   }
   .full-page .title { font-size: 22px; }
   .category-badge {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--cat);
-    background: color-mix(in srgb, var(--cat) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--cat) 35%, transparent);
-    padding: 2px 9px;
-    border-radius: 999px;
-    text-transform: uppercase;
-    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  .category-badge::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--cat);
   }
   .title-jpn {
     margin: 0;
@@ -857,21 +857,17 @@
   .stats {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
+    align-items: center;
+    gap: 4px 14px;
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
   }
   .stat {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 10px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--bg-tertiary) 80%, transparent);
-    border: 1px solid var(--border-strong);
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
+    gap: 6px;
     white-space: nowrap;
   }
   .stat b { color: var(--text-primary); font-weight: 600; }
@@ -927,7 +923,6 @@
     cursor: pointer;
     transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.08s;
     white-space: nowrap;
-    backdrop-filter: blur(8px);
   }
   .action-btn:active:not(:disabled) { transform: scale(0.97); }
   .action-btn:disabled {
@@ -939,7 +934,6 @@
     background: var(--accent);
     color: #fff;
     border-color: var(--accent);
-    box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent);
   }
   .action-btn.favorited {
     color: var(--fav-color, var(--accent));
@@ -956,12 +950,10 @@
   }
 
   .section-title {
-    margin: 0 0 0.6rem;
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--text-muted);
+    margin: 0 0 0.75rem;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
   }
 
   /* Phone sheet and the narrow side panel: smaller cover, full-width Read. */
@@ -1001,7 +993,7 @@
     font-size: 11.5px;
     font-weight: 600;
     color: var(--text-muted);
-    min-width: 70px;
+    min-width: 76px;
     padding-top: 5px;
     flex-shrink: 0;
     text-transform: capitalize;
@@ -1013,10 +1005,10 @@
   }
   .tag-chip {
     height: 26px;
-    padding: 0 10px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
+    padding: 0 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: transparent;
     color: var(--text-secondary);
     font: inherit;
     font-size: 12px;
@@ -1028,12 +1020,10 @@
   /* -- Page preview thumbnails -- */
 
   .pages-section h3 {
-    margin: 0 0 0.5rem;
-    font-size: 0.78rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-muted);
+    margin: 0 0 0.75rem;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
   }
 
   .pages-grid {
@@ -1125,9 +1115,9 @@
       background: var(--danger-bg);
     }
     .tag-chip:not(.static):hover {
-      background: var(--accent-subtle);
-      border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-      color: var(--accent-strong-text);
+      background: var(--bg-hover);
+      border-color: var(--card-border-hover);
+      color: var(--text-primary);
     }
     .page-thumb-wrapper:hover .page-thumb {
       border-color: var(--accent);

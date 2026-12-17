@@ -844,7 +844,7 @@
   .bar-btn { padding: 0 0.7rem; }
   .icon-btn { width: 30px; padding: 0; }
   .bar-btn:focus-visible,
-  .icon-btn:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: 2px; }
+  .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   @media (hover: hover) {
     .bar-btn:hover,
@@ -1041,7 +1041,7 @@
   }
   .thumb-item.active {
     opacity: 1;
-    border-color: var(--accent, #8b5cf6);
+    border-color: var(--accent);
     transform: scale(1.08);
   }
   .thumb-img {

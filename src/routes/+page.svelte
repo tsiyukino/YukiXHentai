@@ -1,5 +1,4 @@
 <script lang="ts">
-  import "@fontsource-variable/inter";
   import { onMount } from "svelte";
   import { t } from "$lib/i18n";
   import { getAuthStatus } from "$lib/api/auth";
@@ -126,90 +125,95 @@
 <Toaster />
 
 <style>
+  /* Design direction: the covers carry the colour. Chrome is quiet, neutral
+     graphite / paper; one accent (a rose red, the genre's own colour) is
+     used only for primary actions, selection and progress. No gradients or
+     glows in the chrome. */
   :root,
   :root[data-theme="light"] {
-    /* ── Light palette ───────────────────────────────────── */
     --bg-primary: #ffffff;
-    --bg-secondary: #f6f6f9;
-    --bg-tertiary: #efeff4;
-    --bg-elevated: #e9e9f0;
-    --bg-hover: #f0f0f5;
-    --text-primary: #17171f;
-    --text-secondary: #5b5d6b;
-    --text-muted: #868996;
-    --accent: #7c3aed;
-    --accent-hover: #6d28d9;
-    --accent-subtle: rgba(124, 58, 237, 0.09);
-    --accent-strong-text: #6d28d9;
-    --border: #ececf2;
-    --border-strong: #dfdfe7;
-    --green: #16a34a;
-    --red: #e5484d;
-    --yellow: #f59e0b;
+    --bg-secondary: #f4f4f3;
+    --bg-tertiary: #ececea;
+    --bg-elevated: #e4e4e1;
+    --bg-hover: #eeeeec;
+    --bg-active: #e6e6e3;
+    --text-primary: #1b1b1a;
+    --text-secondary: #5c5c58;
+    --text-muted: #8a8a85;
+    --accent: #d23f68;
+    --accent-hover: #bb3359;
+    --accent-subtle: rgba(210, 63, 104, 0.1);
+    --accent-strong-text: #b8325a;
+    --border: #e7e7e4;
+    --border-strong: #dadad6;
+    --green: #2f9e5b;
+    --red: #d9363e;
+    --yellow: #e0a116;
+    --star: #e0a116;
     --card-bg: #ffffff;
-    --card-border: #e9e9f0;
-    --card-border-hover: #cfcfdb;
-    --shadow-sm: 0 1px 2px rgba(20, 20, 40, 0.05);
-    --shadow-md: 0 4px 14px rgba(20, 20, 40, 0.08);
-    --shadow-lg: 0 18px 48px rgba(20, 20, 40, 0.16);
-    --shadow-card-hover: 0 10px 28px rgba(20, 20, 40, 0.12);
-    --radius-sm: 8px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
-    --scrollbar-thumb: #d4d4de;
-    --scrollbar-thumb-hover: #a8a8b8;
-    --overlay-bg: rgba(15, 15, 30, 0.28);
-    --glass-bg: rgba(255, 255, 255, 0.78);
-    --danger-border: #fecaca;
-    --danger-bg: #fef2f2;
-    --success-bg: #f0fdf4;
+    --card-border: #e7e7e4;
+    --card-border-hover: #cfcfca;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+    --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.14);
+    --shadow-card-hover: 0 8px 22px rgba(0, 0, 0, 0.14);
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+    --scrollbar-thumb: #d3d3cf;
+    --scrollbar-thumb-hover: #a9a9a4;
+    --overlay-bg: rgba(0, 0, 0, 0.32);
+    --glass-bg: rgba(255, 255, 255, 0.86);
+    --danger-border: #f1c4c6;
+    --danger-bg: #fdf1f1;
+    --success-bg: #eef8f2;
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   :root[data-theme="dark"] {
-    /* ── Dark palette: cool neutrals with a hint of violet ── */
-    --bg-primary: #111116;
-    --bg-secondary: #0b0b0f;
-    --bg-tertiary: #1a1a22;
-    --bg-elevated: #22222c;
-    --bg-hover: #1f1f28;
-    --text-primary: #ececf1;
-    --text-secondary: #a3a3b0;
-    --text-muted: #73737f;
-    --accent: #8b5cf6;
-    --accent-hover: #7c3aed;
-    --accent-subtle: rgba(139, 92, 246, 0.14);
-    --accent-strong-text: #a78bfa;
-    --border: #1d1d25;
-    --border-strong: #2b2b36;
-    --green: #22c55e;
-    --red: #f0565b;
-    --yellow: #f5a524;
-    --card-bg: #15151b;
-    --card-border: #22222b;
-    --card-border-hover: #3a3a48;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.35);
-    --shadow-lg: 0 22px 60px rgba(0, 0, 0, 0.55);
-    --shadow-card-hover: 0 12px 32px rgba(0, 0, 0, 0.45);
-    --scrollbar-thumb: #2f2f3a;
-    --scrollbar-thumb-hover: #474756;
-    --overlay-bg: rgba(4, 4, 8, 0.62);
-    --glass-bg: rgba(17, 17, 22, 0.78);
-    --danger-border: rgba(240, 86, 91, 0.32);
-    --danger-bg: rgba(240, 86, 91, 0.1);
-    --success-bg: rgba(34, 197, 94, 0.1);
+    --bg-primary: #18181a;
+    --bg-secondary: #121213;
+    --bg-tertiary: #212124;
+    --bg-elevated: #29292c;
+    --bg-hover: #222225;
+    --bg-active: #2a2a2e;
+    --text-primary: #e8e6e3;
+    --text-secondary: #a5a29d;
+    --text-muted: #75736f;
+    --accent: #e5527a;
+    --accent-hover: #d2456c;
+    --accent-subtle: rgba(229, 82, 122, 0.14);
+    --accent-strong-text: #f07a9a;
+    --border: #232326;
+    --border-strong: #303034;
+    --green: #3fb771;
+    --red: #ec5a5f;
+    --yellow: #e8ad2c;
+    --star: #e8ad2c;
+    --card-bg: #1c1c1e;
+    --card-border: #262629;
+    --card-border-hover: #3a3a3f;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
+    --shadow-card-hover: 0 10px 26px rgba(0, 0, 0, 0.5);
+    --scrollbar-thumb: #343438;
+    --scrollbar-thumb-hover: #4a4a4f;
+    --overlay-bg: rgba(0, 0, 0, 0.6);
+    --glass-bg: rgba(24, 24, 26, 0.86);
+    --danger-border: rgba(236, 90, 95, 0.35);
+    --danger-bg: rgba(236, 90, 95, 0.1);
+    --success-bg: rgba(63, 183, 113, 0.1);
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   :global(body) {
     margin: 0;
-    font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', 'Microsoft YaHei UI', sans-serif;
     font-size: 14px;
     line-height: 1.5;
     color: var(--text-primary);
     background-color: var(--bg-secondary);
-    font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

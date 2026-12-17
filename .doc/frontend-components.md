@@ -2,32 +2,28 @@
 > Last updated: 2026-12-17 (design refresh: palette, bundled Inter, detail hero, Settings redesign, compact phone cards, favorites grid) | Affects: src/lib/components/, src/routes/+page.svelte, src/lib/stores/ui.ts
 
 ## Design System
-- **Theming:** CSS custom properties on `:root` with `data-theme` attribute (`"light"` | `"dark"`). All colors use `var(--*)` — no hardcoded colors in components.
-- **Light palette:** `--bg-primary: #ffffff`, `--bg-secondary: #f6f6f9`, `--text-muted: #868996`, `--accent: #7c3aed` (purple).
-- **Dark palette:** cool neutrals with a hint of violet: `--bg-primary: #111116`, `--bg-secondary: #0b0b0f`, `--card-bg: #15151b`, `--text-muted: #73737f`, `--accent: #8b5cf6`.
-- **Extra tokens:** `--accent-strong-text` (accent colour readable as text on `--accent-subtle`), `--shadow-lg`, `--shadow-card-hover`, `--glass-bg`, `--ease-out` (`cubic-bezier(0.22, 1, 0.36, 1)`).
-- **Font:** Inter Variable bundled with `@fontsource-variable/inter` (imported in `+page.svelte`), so typography is the same on every OS. Falls back to the system UI font.
-- **Semantic vars:** `--danger-border`, `--danger-bg`, `--success-bg`, `--overlay-bg`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`.
-- **Radii:** `--radius-sm: 8px`, `--radius-md: 10px`, `--radius-lg: 14px`.
-- **Shadows:** `--shadow-sm`, `--shadow-md`, `--shadow-lg`, `--shadow-card-hover` (lighter in light theme, darker in dark theme).
-- **Brand mark:** gradient (accent → `#c026d3`) rounded square with "Y", shown in the Sidebar, MobileTopBar and Settings → About.
-- **Titlebar:** 32px custom titlebar at top of `.app` (replaces native decorations). `--bg-primary` bg, bottom border, `-webkit-app-region: drag`. Contains `WindowControls` (right-aligned). **Desktop/tablet only** — phone uses `MobileTopBar` instead.
-- **Hover:** Cards use shadow lift (sm→md), not background tint. Nav items use subtle accent-subtle bg.
-- **Active nav:** `background: var(--accent-subtle); color: var(--accent)` — not solid colored block.
-- **Pills/badges:** `border-radius: 6px` (tags) or `20px` (category, search badge). No 2px radii.
-- **Inputs:** Focus ring uses `box-shadow: 0 0 0 3px var(--accent-subtle)` + `border-color: var(--accent)`. On phone, min-height 44px and `font-size: 16px` (prevents iOS zoom).
-- **Typography:** Section headers are small uppercase muted. Body text medium weight dark gray.
-- **Theme toggle:** Sidebar bottom (moon/sun icon), MobileTopBar (phone), Settings page theme section. All call `setTheme` IPC to persist.
-- **Responsive breakpoints:** `phone < 600px`, `tablet 600–1023px`, `desktop ≥ 1024px`. Driven by `deviceClass` store in `ui.ts`. Root layout switches between phone stack and sidebar+main layouts.
-- **Touch targets (phone):** All buttons (except thumbnail strip items, preset buttons, scope tabs) enforced `min-height: 44px` via global `@media (max-width: 599px)` rule in `+page.svelte`.
-- **Bottom-sheet pattern:** On phone, GalleryDetail and the filter panel open as bottom sheets (slide up from bottom, `92dvh` / `85dvh`, `border-radius` top corners, `slideUp` animation). On desktop/tablet they remain as right-side panels.
+- **Direction:** content first, quiet chrome. The covers carry the colour; the chrome is neutral graphite (dark) or paper grey (light). One accent, a rose red (`--accent`, the genre's own colour), is used only for primary actions, the current selection's icon, sliders and reading progress. No gradients or glows in the chrome, no pill badges for decoration, no uppercase tracked labels: section labels are sentence case. References: Letterboxd's poster-first grid and Linear's "chrome recedes, structure is felt not seen".
+- **Theming:** CSS custom properties on `:root` with `data-theme` (`"light"` | `"dark"`), defined in `+page.svelte`. Components use `var(--*)` only.
+- **Dark palette:** `--bg-secondary: #121213` (page, sidebar), `--bg-primary: #18181a` (panels, toolbars), `--card-bg: #1c1c1e`, `--bg-active: #2a2a2e` (selected nav), text `#e8e6e3` / `#a5a29d` / `#75736f`, `--accent: #e5527a`.
+- **Light palette:** `--bg-secondary: #f4f4f3`, `--bg-primary: #ffffff`, `--bg-active: #e6e6e3`, text `#1b1b1a` / `#5c5c58` / `#8a8a85`, `--accent: #d23f68`.
+- **Other tokens:** `--accent-subtle`, `--accent-strong-text`, `--star`, `--shadow-sm|md|lg`, `--shadow-card-hover`, `--radius-sm: 6px`, `--radius-md: 8px`, `--radius-lg: 10px`, `--ease-out`.
+- **Font:** the platform UI font (`system-ui`: Segoe UI Variable on Windows, SF Pro on macOS, with Hiragino / Yu Gothic / YaHei for CJK titles), so the app reads as a native desktop app.
+- **Category colour:** always a small 7–8px square swatch next to the category name (cards, list rows, history, detail, search filters); never a filled coloured pill.
+- **Selected nav item:** neutral `--bg-active` background, primary text, accent-coloured icon.
+- **Titlebar:** 32px custom titlebar at top of `.app` (replaces native decorations), `-webkit-app-region: drag`, contains `WindowControls`. Desktop/tablet only; phone uses `MobileTopBar`.
+- **Inputs:** focus ring `box-shadow: 0 0 0 3px var(--accent-subtle)` + `border-color: var(--accent)`. On phone, min-height 44px and `font-size: 16px`.
+- **Theme toggle:** Sidebar bottom, MobileTopBar (phone), Settings → Theme. All call `setTheme` IPC to persist.
+- **Responsive breakpoints:** `phone < 600px`, `tablet 600–1023px`, `desktop ≥ 1024px` (`deviceClass` store in `ui.ts`).
+- **Touch targets (phone):** buttons get `min-height: 44px` via the global `@media (max-width: 599px)` rule in `+page.svelte` (thumbnail strip items, chips and tag chips excepted).
+- **Bottom-sheet pattern:** on phone, GalleryDetail and the filter panel open as bottom sheets; on desktop/tablet they are right-side panels.
 
 ## Sidebar
 - **Props:** none
 - **Events:** none (uses navigation and ui stores)
 - **Used by:** `+page.svelte`
 - **Notes:** Three modes driven by `deviceClass` store:
-  - **Desktop:** Two states — expanded (220px, brand + search bar + labelled nav) and collapsed (56px icon strip). Toggle button in brand row. `sidebarCollapsed` store persists state.
+  - **Menu:** Home, Search, Favorites, then "Library": History, Local. Popular and Watched are not in the menu until they are built (their pages remain).
+  - **Desktop:** Two states — expanded (220px, wordmark + search bar + nav) and collapsed (56px icon strip). Toggle button in brand row. `sidebarCollapsed` store persists state.
   - **Tablet:** Always icon-rail (56px, collapsed strip). `isCollapsedView` computed locally forces collapsed regardless of `sidebarCollapsed` store.
   - **Phone:** Overlay drawer (240px) — hidden off-screen (`translateX(-100%)`), slides in from left when `sidebarDrawerOpen` store is true. Backdrop `div.drawer-backdrop` (z-299) dims content; clicking it closes the drawer. Always shows expanded content inside the drawer (never icon rail). Close button (×) replaces the collapse toggle in brand row. Navigating to any page closes the drawer automatically.
 - Expanded sidebar: brand name + close/collapse toggle, rounded search bar with `/` shortcut badge, nav items grouped under "NAVIGATION" / "LIBRARY" labels. Bottom section: theme toggle + settings. Active state: `accent-subtle` bg + `accent` color. Uses `--bg-primary` background.
@@ -69,10 +65,11 @@
 - **Props:** `{ gallery: Gallery, progress?: ReadProgress, onOpen?: (gallery) => void, overrideImgSrc?: string, noTagNav?: boolean, deferOffscreen?: boolean (default false), compact?: boolean (default false) }`
 - **Events:** none (calls onOpen callback)
 - **Used by:** `GalleryGrid.svelte`, `SearchPage.svelte`, `FavoritesPage.svelte`
-- **Compact (phone):** 84px info block, no tag row or language badge. Row height: `cardRowHeightCompact` in `utils/layout.ts`.
-- **Reading progress:** A 3px accent bar along the bottom of the cover when `progress` is set and not completed.
-- **Tag click:** starts a new search for that tag (`requestSearch` in `stores/search.ts`) and opens the Search page.
-- **Notes:** Card view. Preview image (3:4 aspect, ~2/3 of card). Category pill + completed badge overlaid on image top. Bottom: info section with FIXED height (8.5rem, overflow hidden) — required for stable virtual scroll positioning. Row 1 = title (2-line clamp, 0.875rem, bold 700). Row 2 = star rating (left), lang badge + page count (right). Row 3 = tag pills (overflow hidden, auto-pushed to bottom, max-height 2.5rem). All single-line fields use `text-overflow: ellipsis` + `overflow: hidden` + `white-space: nowrap`. Tags use `max-width: 120px` with ellipsis. CSS `contain: layout style paint`; `height: 100%` so it fills VirtualGrid's fixed row. `content-visibility: auto` ONLY when `deferOffscreen` (non-virtualized grids, e.g. LocalGalleryCard) — inside VirtualGrid it makes buffered off-screen rows use the intrinsic size and the grid jumps. Row height formula lives in `utils/layout.ts` (`cardRowHeight`) and must match this CSS. Uses `--card-bg`/`--card-border` vars. Hover styles only under `@media (hover: hover)` (no sticky hover on touch). Skeleton placeholder visible until img onload fires; `markIfComplete` action skips the fade when the image is already decoded (re-created while scrolling). Image retry on error (3 attempts with backoff, uses reactive state not DOM manipulation). Shows skeleton when no local thumb_path (remote URLs not used — they require cookies).
+- **Layout:** poster-first, no box around the card. The 3:4 cover (radius 8px, hairline inner border, soft shadow) is the card; below it a fixed 68px info block: title (13px semibold, 2 lines) and one muted meta line `■ Category · 18p · ★ 4.2` with the language code at the right. Row height: `cardRowHeight(cw) = cw * 4/3 + 68` in `utils/layout.ts`, which MUST match this CSS. No tags on the card (they live on the gallery page).
+- **Badges:** "Done" (dark translucent, top right) when completed; a 3px accent progress bar along the bottom of the cover when partly read.
+- **Hover:** cover lifts 2px with a larger shadow (`@media (hover: hover)` only). Press scales the cover slightly.
+- **`compact`:** accepted for callers; the card has one size. Phone uses `columnMinWidth=140` for two columns.
+- **Notes:** `contain: layout style`; `height: 100%` so it fills VirtualGrid's fixed row. `content-visibility: auto` ONLY when `deferOffscreen` (non-virtualized grids). Skeleton until the image loads; `markIfComplete` skips the fade when the image is already decoded; image retry on error (3 attempts with backoff).
 
 ## GalleryListItem
 - **Props:** `{ gallery: Gallery, progress?: ReadProgress, onOpen?: (gallery) => void, deferOffscreen?: boolean (default false) }`

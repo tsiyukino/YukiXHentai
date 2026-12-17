@@ -11,13 +11,8 @@ export const LIST_ROW_HEIGHT = 93;
 
 /**
  * GalleryCard height for a given (stretched) column width:
- * 3:4 thumbnail inside a 1px border + fixed 8.5rem (136px) info block + 2px border.
+ * 3:4 cover + fixed 68px info block (title, two lines, and one meta line).
  */
 export function cardRowHeight(columnWidth: number): number {
-  return ((columnWidth - 2) * 4) / 3 + 138;
-}
-
-/** Compact (phone) GalleryCard: same thumbnail, 84px info block, 2px border. */
-export function cardRowHeightCompact(columnWidth: number): number {
-  return ((columnWidth - 2) * 4) / 3 + 86;
+  return (columnWidth * 4) / 3 + 68;
 }

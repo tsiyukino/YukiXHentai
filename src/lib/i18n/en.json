@@ -10,7 +10,8 @@
     "watched": "Watched",
     "history": "History",
     "downloads": "Local",
-    "settings": "Settings"
+    "settings": "Settings",
+    "library": "Library"
   },
   "auth": {
     "title": "ExHentai Login",

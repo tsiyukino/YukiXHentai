@@ -62,20 +62,17 @@
     display: grid;
     place-items: center;
     margin-bottom: 0.5rem;
-    color: var(--accent-strong-text);
-    background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--accent) 28%, transparent), var(--accent-subtle) 70%);
-    box-shadow: 0 18px 50px color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--text-muted);
+    background: var(--bg-tertiary);
   }
 
   .soon {
     padding: 2px 10px;
     border-radius: 999px;
     font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent-strong-text);
-    background: var(--accent-subtle);
+    font-weight: 500;
+    color: var(--text-muted);
+    background: var(--bg-tertiary);
   }
 
   .go {
