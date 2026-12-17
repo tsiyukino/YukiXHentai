@@ -9,6 +9,12 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+  # Build-check the iOS app on PRs that touch the iOS project or this file.
+  # Nothing is published from a PR run.
+  pull_request:
+    paths:
+      - 'src-tauri/gen/apple/**'
+      - '.github/workflows/release.yml'
 
 permissions:
   contents: write
@@ -20,6 +26,7 @@ concurrency:
 jobs:
   desktop:
     name: Desktop (${{ matrix.name }})
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +134,7 @@ jobs:
           path: /tmp/ipa/*.ipa
 
       - name: Attach IPA to the draft release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
