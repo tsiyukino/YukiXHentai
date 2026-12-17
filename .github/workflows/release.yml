@@ -63,11 +63,18 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      # rust-cache restores target/ but not the unpacked crate sources. Tauri's
-      # build script reads plugin permission files from those sources, so a
-      # cache hit failed with "failed to read plugin permissions". Unpack them.
-      - name: Unpack crate sources
-        run: cargo fetch --manifest-path src-tauri/Cargo.toml
+      # Tauri plugins' build scripts write permission files into their own
+      # source folder in ~/.cargo/registry/src. rust-cache restores target/
+      # but not that folder, so on a cache hit the build scripts look done,
+      # the files are missing, and the app build fails with "failed to read
+      # plugin permissions". Drop the plugins' cached build-script results so
+      # they run again (a few seconds).
+      - name: Re-run Tauri plugin build scripts
+        shell: bash
+        run: |
+          if [ -d src-tauri/target ]; then
+            find src-tauri/target -type d \( -path '*/build/tauri-plugin-*' -o -path '*/.fingerprint/tauri-plugin-*' \) -prune -exec rm -rf {} +
+          fi
 
       - name: Install frontend dependencies
         run: npm ci || npm install --force
@@ -104,11 +111,18 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      # rust-cache restores target/ but not the unpacked crate sources. Tauri's
-      # build script reads plugin permission files from those sources, so a
-      # cache hit failed with "failed to read plugin permissions". Unpack them.
-      - name: Unpack crate sources
-        run: cargo fetch --manifest-path src-tauri/Cargo.toml
+      # Tauri plugins' build scripts write permission files into their own
+      # source folder in ~/.cargo/registry/src. rust-cache restores target/
+      # but not that folder, so on a cache hit the build scripts look done,
+      # the files are missing, and the app build fails with "failed to read
+      # plugin permissions". Drop the plugins' cached build-script results so
+      # they run again (a few seconds).
+      - name: Re-run Tauri plugin build scripts
+        shell: bash
+        run: |
+          if [ -d src-tauri/target ]; then
+            find src-tauri/target -type d \( -path '*/build/tauri-plugin-*' -o -path '*/.fingerprint/tauri-plugin-*' \) -prune -exec rm -rf {} +
+          fi
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
